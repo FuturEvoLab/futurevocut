@@ -14,6 +14,7 @@ import {
   getCaptions,
   getProject,
   addEffect,
+  EFFECTS,
   addTransitions,
   keepIntervals,
   setFilter,
@@ -354,9 +355,20 @@ describe("project edits", () => {
     assert.equal((await getProject(api)).duration, length, "effects do not make the video longer");
     const html = await hf.readIndex();
     assert.equal(html.match(/id="fec-effects"/g).length, 1);
-    assert.match(html, /▶ PLAY/);
+    assert.match(html, /PLAY ▶/);
     await assert.rejects(addEffect(api, { type: "fireworks" }), /特效只能是/);
-    for (const id of [fx.id, whole.id, late.id]) await removeClip(api, id);
+    // Effects that filter the whole picture share one filter chain, written once, with
+    // its steps side by side (a self-closed tag read as HTML would nest them and break it).
+    const g1 = await addEffect(api, { type: "glitch", start: 0, duration: 1 });
+    const g2 = await addEffect(api, { type: "rgbsplit", start: 0.5, duration: 1 });
+    const chained = await hf.readIndex();
+    assert.equal(chained.match(/id="fec-fxc"/g).length, 1);
+    const chain = chained.slice(chained.indexOf('id="fec-fxc"'), chained.indexOf("</filter>", chained.indexOf('id="fec-fxc"')));
+    assert.match(chain, /id="fec-fxc-m"[^>]*(\/>|>\s*<\/fegaussianblur>)/i, "blur step closed before the next one");
+    assert.match(chain, /id="fec-fxc-b"/);
+    // Every effect builds without throwing.
+    for (const type of Object.keys(EFFECTS)) await removeClip(api, (await addEffect(api, { type, start: 0, duration: 1 })).id);
+    for (const id of [fx.id, whole.id, late.id, g1.id, g2.id]) await removeClip(api, id);
   });
 
   test("text animations go on text only", async () => {

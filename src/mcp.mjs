@@ -35,6 +35,7 @@ import {
   setTextAnimation,
   FILTERS,
   EFFECTS,
+  EFFECT_GROUPS,
   TEXT_ANIMATIONS,
   setCutTransition,
   listCuts,
@@ -400,10 +401,9 @@ function buildServer({ api, activity, editorUrl }) {
     "add_effect",
     {
       title: "Add a picture effect",
-      description: `An effect over a stretch of time, on its own effects track (move, trim or delete it like any clip). Camera effects move the whole picture: shake = 震屏, pulse = 心跳缩放, zoomin = 镜头推近, glitch = 故障. Overlays: ${Object.entries(EFFECTS)
-        .filter(([, e]) => !e.camera)
-        .map(([k, e]) => `${k} = ${e.label}`)
-        .join("; ")}. amount 0.1–2 (1 = normal). whole = the whole video. Check with view_frame.`,
+      description: `An effect over a stretch of time, on its own effects track (move, trim or delete it like any clip). ${Object.entries(EFFECT_GROUPS)
+        .map(([g, name]) => `${name}: ${Object.entries(EFFECTS).filter(([, e]) => e.group === g).map(([k, e]) => `${k} = ${e.label}`).join(", ")}`)
+        .join(". ")}. impact is one hit at the start (good on a beat); the others last the whole stretch. amount 0.1–2 (1 = normal). whole = the whole video. Check with view_frame.`,
       inputSchema: {
         type: z.enum(Object.keys(EFFECTS)),
         start: seconds.default(0),

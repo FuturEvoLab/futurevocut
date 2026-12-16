@@ -24,7 +24,8 @@ type Choice = { key: string; label: string };
 type Look = { preset: string; position: string; size: string };
 type EffectsInfo = {
   filters: { defs: string; items: { key: string; label: string; css: string }[] };
-  effects: Choice[];
+  effects: (Choice & { group: string })[];
+  effectGroups: Choice[];
   textAnimations: Choice[];
 };
 type Cut = { from: string; to: string; at: number; type: string; label: string; duration: number | null };
@@ -788,20 +789,34 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                 </>
               ) : fxTab === "effect" ? (
                 <>
+                  {fxInfo.effectGroups.map((g) => (
+                  <div key={g.key} className="fec-fx-group">
+                  <div className="fec-fx-group-name">{g.label}</div>
                   <div className="fec-looks fec-fx-grid">
-                    {fxInfo.effects.map((f) => (
+                    {fxInfo.effects.filter((f) => f.group === g.key).map((f) => (
                       <button key={f.key} className={`fec-look fec-fx fec-fx-${f.key}${effectKey === f.key ? " is-on" : ""}`} onClick={() => setEffectKey(f.key)}>
                         <span className="fec-look-sample">
                           <Frame src={frames.a} className="fec-fx-img" />
-                          {f.key === "glitch" && <Frame src={frames.a} className="fec-fx-img fec-glitch-copy" />}
-                          {f.key === "grain" ? (
+                          {(f.key === "glitch" || f.key === "rgbsplit") && <Frame src={frames.a} className="fec-fx-img fec-glitch-copy" />}
+                          {f.key === "bloom" && <Frame src={frames.a} className="fec-fx-img fec-bloom-copy" />}
+                          {f.key === "grain" || f.key === "oldfilm" ? (
                             <svg className="fec-fx-o fec-grain-o" aria-hidden="true">
                               <rect width="100%" height="100%" filter="url(#fec-tile-noise)" />
                             </svg>
                           ) : (
                             <i className="fec-fx-o" />
                           )}
-                          {f.key === "vhs" && <em className="fec-vhs-label">▶ PLAY</em>}
+                          {f.key === "vhs" && <em className="fec-vhs-label">PLAY ▶</em>}
+                          {f.key === "oldfilm" && <i className="fec-fx-o fec-scratch-o" />}
+                          {f.key === "lensflare" && (
+                            <>
+                              <i className="fec-lf-streak" />
+                              <i className="fec-lf-core" />
+                              <i className="fec-lf-ghost" />
+                            </>
+                          )}
+                          {(f.key === "bokeh" || f.key === "snow") &&
+                            [0, 1, 2, 3, 4, 5, 6, 7].map((i) => <i key={i} className={`fec-dot fec-dot-${i}`} />)}
                           {f.key === "sparkle" &&
                             [0, 1, 2].map((i) => (
                               <svg key={i} className={`fec-star fec-star-${i}`} viewBox="0 0 20 20" aria-hidden="true">
@@ -813,6 +828,8 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                       </button>
                     ))}
                   </div>
+                  </div>
+                  ))}
                   <div className="fec-look-row">
                     <span>强度</span>
                     <div className="fec-seg">

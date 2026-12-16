@@ -28,6 +28,7 @@ import {
   filterPreviews,
   previewFrames,
   EFFECTS,
+  EFFECT_GROUPS,
   TEXT_ANIMATIONS,
   listCuts,
   setCutTransition,
@@ -128,7 +129,8 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
       case "GET /fec-api/effects":
         return send(res, 200, {
           filters: filterPreviews(),
-          effects: Object.entries(EFFECTS).map(([key, e]) => ({ key, label: e.label })),
+          effects: Object.entries(EFFECTS).map(([key, e]) => ({ key, label: e.label, group: e.group })),
+          effectGroups: Object.entries(EFFECT_GROUPS).map(([key, label]) => ({ key, label })),
           textAnimations: Object.entries(TEXT_ANIMATIONS).map(([key, label]) => ({ key, label })),
         });
       case "POST /fec-api/filter": {

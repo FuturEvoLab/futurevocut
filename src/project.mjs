@@ -1732,42 +1732,229 @@ export async function setFilter(api, { id, filter, intensity, brightness, contra
  * An effect is a clip of its own on an effects track, over a stretch of time.
  * Overlays draw on top of the picture; camera effects move the whole frame.
  */
+// Picture effects. Each is a full-frame layer on an effects track. Some also move
+// or filter the whole picture (#root): those share one SVG filter chain
+// (directional blur → row displacement → RGB split) whose settings they animate,
+// so several can overlap without overwriting each other's filter.
+const hash = (i) => {
+  const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+};
+const noiseSvg = (id, freq = 0.85) =>
+  `<svg class="fec-noise" style="position: absolute; left: -10%; top: -10%; width: 120%; height: 120%" xmlns="http://www.w3.org/2000/svg">` +
+  `<filter id="${id}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${freq}" numOctaves="2" stitchTiles="stitch"></feTurbulence>` +
+  `<feColorMatrix type="matrix" values="2 0 0 0 -0.5 2 0 0 0 -0.5 2 0 0 0 -0.5 0 0 0 0 1"></feColorMatrix></filter>` +
+  `<rect width="100%" height="100%" filter="url(#${id})"></rect></svg>`;
+// Grain that needs no blend mode: light and dark specks on a transparent ground, so
+// it works inside an effect layer (which can't blend its children with the picture).
+const speckSvg = (id, freq = 0.9) =>
+  `<svg class="fec-noise" style="position: absolute; left: -10%; top: -10%; width: 120%; height: 120%" xmlns="http://www.w3.org/2000/svg">` +
+  `<filter id="${id}-w" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${freq}" numOctaves="2" stitchTiles="stitch"></feTurbulence>` +
+  `<feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 2.6 0 0 0 -1.3"></feColorMatrix></filter>` +
+  `<filter id="${id}-b" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${freq}" numOctaves="2" seed="7" stitchTiles="stitch"></feTurbulence>` +
+  `<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2.6 0 0 0 -1.3"></feColorMatrix></filter>` +
+  `<rect width="100%" height="100%" filter="url(#${id}-w)"></rect><rect width="100%" height="100%" filter="url(#${id}-b)"></rect></svg>`;
+const FULL = "position: absolute; inset: 0";
+
+const FX_CHAIN =
+  '<filter id="fec-fxc" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">' +
+  '<feGaussianBlur id="fec-fxc-m" in="SourceGraphic" stdDeviation="0 0" result="m"></feGaussianBlur>' +
+  '<feTurbulence id="fec-fxc-t" type="fractalNoise" baseFrequency="0 0.035" numOctaves="1" seed="1" result="t"></feTurbulence>' +
+  '<feComponentTransfer in="t" result="tq"><feFuncR type="discrete" tableValues="0.5 0.5 0.15 0.5 0.5 0.9 0.5 0.5 0.3 0.5 0.75 0.5"></feFuncR>' +
+  '<feFuncG type="discrete" tableValues="0.5"></feFuncG></feComponentTransfer>' +
+  '<feDisplacementMap id="fec-fxc-d" in="m" in2="tq" scale="0" xChannelSelector="R" yChannelSelector="G" result="d"></feDisplacementMap>' +
+  '<feColorMatrix in="d" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="r"></feColorMatrix>' +
+  '<feOffset id="fec-fxc-r" in="r" dx="0" dy="0" result="ro"></feOffset>' +
+  '<feColorMatrix in="d" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="g"></feColorMatrix>' +
+  '<feColorMatrix in="d" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="b"></feColorMatrix>' +
+  '<feOffset id="fec-fxc-b" in="b" dx="0" dy="0" result="bo"></feOffset>' +
+  '<feBlend in="ro" in2="g" mode="screen" result="rg"></feBlend><feBlend in="rg" in2="bo" mode="screen"></feBlend></filter>';
+
+function ensureFxChain(doc) {
+  const old = doc.getElementById("fec-fxc");
+  if (old && old.querySelector("#fec-fxc-b") && !old.querySelector("#fec-fxc-m #fec-fxc-t")) return;
+  old?.remove();
+  let defs = doc.getElementById("fec-filter-defs");
+  if (!defs) {
+    const holder = doc.createElement("div");
+    holder.innerHTML =
+      '<svg id="fec-filter-defs" width="0" height="0" aria-hidden="true" style="position: absolute; width: 0; height: 0; overflow: hidden"></svg>';
+    defs = holder.firstChild;
+    doc.body.insertBefore(defs, doc.body.firstChild);
+  }
+  defs.innerHTML += FX_CHAIN;
+}
+
+export const EFFECT_GROUPS = { camera: "镜头", glitch: "故障", light: "光影", retro: "复古", air: "氛围" };
+
 export const EFFECTS = {
-  shake: { label: "震屏", camera: true },
-  pulse: { label: "心跳缩放", camera: true },
-  zoomin: { label: "镜头推近", camera: true },
-  glitch: { label: "故障", camera: true },
-  flash: { label: "闪光", style: "background: #ffffff; opacity: 0" },
-  grain: {
-    label: "胶片颗粒",
-    style: "mix-blend-mode: overlay; opacity: 0.4",
-    // Inline SVG noise, larger than the frame so it can jitter without showing an edge.
-    html:
-      '<svg class="fec-noise" style="position: absolute; left: -10%; top: -10%; width: 120%; height: 120%" xmlns="http://www.w3.org/2000/svg">' +
-      '<filter id="fec-noise-f" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>' +
-      '<feColorMatrix type="matrix" values="2 0 0 0 -0.5 2 0 0 0 -0.5 2 0 0 0 -0.5 0 0 0 0 1"/></filter>' +
-      '<rect width="100%" height="100%" filter="url(#fec-noise-f)"/></svg>',
+  shake: { label: "震屏", group: "camera", camera: true, chain: true },
+  pulse: { label: "心跳", group: "camera", camera: true },
+  zoomin: { label: "镜头推近", group: "camera", camera: true },
+  impact: {
+    label: "冲击",
+    group: "camera",
+    camera: true,
+    chain: true,
+    style: "opacity: 0; backdrop-filter: brightness(2) saturate(0.7); background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 70%)",
   },
-  vignette: { label: "暗角", style: "background: radial-gradient(ellipse at center, transparent 45%, rgba(0, 0, 0, 0.85) 100%)" },
+  glitch: {
+    label: "故障",
+    group: "glitch",
+    camera: true,
+    chain: true,
+    build: () => {
+      let html = "";
+      for (let i = 0; i < 6; i++) {
+        const c = ["#ff1e6e", "#1ee8ff", "#ffffff", "#7a2bff", "#18ff9a", "#ff1e6e"][i];
+        html += `<i class="fec-gb" style="position: absolute; left: 0; width: 100%; top: 0; height: 2%; background: ${c}; mix-blend-mode: difference; opacity: 0"></i>`;
+      }
+      return html;
+    },
+  },
+  rgbsplit: { label: "色差", group: "glitch", camera: true, chain: true },
   vhs: {
     label: "录像带",
-    style: "color: #fff; font: 700 52px/1 'Courier New', monospace; text-shadow: 3px 0 #f0f, -3px 0 #0ff",
-    html:
-      '<i style="position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.28) 0 2px, transparent 2px 5px)"></i>' +
-      '<span class="fec-vhs-band" style="position: absolute; left: 0; right: 0; top: 0; height: 9%; background: rgba(255, 255, 255, 0.14); mix-blend-mode: screen"></span>' +
-      '<span style="position: absolute; left: 6%; top: 5%">▶ PLAY</span>' +
-      '<span style="position: absolute; right: 6%; bottom: 6%; font-size: 40px">SP 0:00:00</span>',
+    group: "glitch",
+    chain: true,
+    style: "backdrop-filter: saturate(1.35) contrast(1.08) blur(0.8px) sepia(0.12); color: #fff; font: 700 52px/1 'Courier New', monospace; text-shadow: 3px 0 #ff2a6d, -3px 0 #05d9e8",
+    build: (w, h, d) => {
+      let tc = "";
+      for (let i = 0; i <= Math.min(120, Math.ceil(d)); i++) {
+        const m = String(Math.floor(i / 60)).padStart(2, "0");
+        const s = String(i % 60).padStart(2, "0");
+        tc += `<b class="fec-tc" style="position: absolute; right: 0; bottom: 0; font-weight: 700; opacity: ${i ? 0 : 1}">0:${m}:${s}</b>`;
+      }
+      return (
+        `<i style="${FULL}; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.22) 0 2px, transparent 2px 4px)"></i>` +
+        `<i style="${FULL}; background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%)"></i>` +
+        `<span class="fec-vhs-band" style="position: absolute; left: 0; right: 0; top: -12%; height: 6%; overflow: hidden; opacity: 0.9; background: rgba(255, 255, 255, 0.08)">${speckSvg("fec-noise-v", 0.45)}</span>` +
+        `<span style="position: absolute; left: 6%; top: 5%">PLAY ▶</span>` +
+        `<span style="position: absolute; left: 6%; bottom: 6%; font-size: 40px">SP</span>` +
+        `<span style="position: absolute; right: 6%; bottom: 6%; width: 7.5em; height: 1em; font-size: 40px">${tc}</span>`
+      );
+    },
   },
-  letterbox: {
-    label: "电影宽银幕",
-    html: '<i class="fec-bar" style="position: absolute; left: 0; right: 0; top: 0; height: 0; background: #000"></i><i class="fec-bar" style="position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: #000"></i>',
+  flash: {
+    label: "闪光",
+    group: "light",
+    style: "opacity: 0; backdrop-filter: brightness(2.1) saturate(0.6); background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.15) 70%)",
   },
   lightleak: {
     label: "漏光",
-    style:
-      "background: radial-gradient(circle at 20% 30%, rgba(255, 150, 60, 0.75), transparent 45%), radial-gradient(circle at 80% 70%, rgba(255, 60, 120, 0.55), transparent 50%); mix-blend-mode: screen",
+    group: "light",
+    style: "mix-blend-mode: screen; opacity: 0",
+    build: (w) => {
+      const blob = (c, size, x, y) =>
+        `<i class="fec-leak" style="position: absolute; left: ${x}%; top: ${y}%; width: ${size}px; height: ${size}px; margin: ${-size / 2}px 0 0 ${-size / 2}px; border-radius: 50%; background: radial-gradient(circle, ${c} 0, transparent 68%); filter: blur(${Math.round(w * 0.04)}px)"></i>`;
+      return (
+        blob("rgba(255, 110, 30, 1)", w * 1.2, 6, 22) +
+        blob("rgba(255, 40, 100, 0.85)", w * 1.0, 96, 66) +
+        blob("rgba(255, 210, 120, 0.85)", w * 0.7, 20, 85) +
+        `<i style="${FULL}; background: linear-gradient(120deg, rgba(255, 170, 80, 0.22), transparent 60%)"></i>`
+      );
+    },
   },
-  sparkle: { label: "星光闪烁", sparkles: 14 },
+  bloom: {
+    label: "梦幻光晕",
+    group: "light",
+    style: "opacity: 0; mix-blend-mode: screen; backdrop-filter: blur(26px) brightness(1.05) contrast(1.55) saturate(1.3)",
+  },
+  lensflare: {
+    label: "镜头光晕",
+    group: "light",
+    style: "mix-blend-mode: screen; opacity: 0",
+    build: (w) => {
+      const at = (cls, css) => `<i class="${cls}" style="position: absolute; left: 0; top: 0; ${css}"></i>`;
+      const disc = (size, inner) => `width: ${size}px; height: ${size}px; border-radius: 50%; background: ${inner}`;
+      return (
+        at("fec-lf fec-lf-streak", `width: ${w * 1.8}px; height: ${Math.round(w * 0.02)}px; background: linear-gradient(90deg, transparent, rgba(90, 150, 255, 0.35) 25%, rgba(200, 225, 255, 0.95) 50%, rgba(90, 150, 255, 0.35) 75%, transparent); filter: blur(3px)`) +
+        at("fec-lf fec-lf-core", disc(w * 0.5, "radial-gradient(circle, #fff 0 4%, rgba(255, 240, 200, 0.85) 9%, rgba(255, 170, 70, 0.35) 24%, transparent 60%)")) +
+        at("fec-lf fec-lf-ring", disc(w * 0.62, "radial-gradient(circle, transparent 0 58%, rgba(120, 200, 255, 0.18) 63%, rgba(255, 150, 80, 0.12) 68%, transparent 72%)")) +
+        at("fec-lf fec-lf-ghost", disc(w * 0.09, "radial-gradient(circle, rgba(120, 255, 200, 0.35), rgba(120, 255, 200, 0.12) 60%, transparent 72%)")) +
+        at("fec-lf fec-lf-ghost", disc(w * 0.16, "radial-gradient(circle, rgba(255, 120, 200, 0.22), rgba(255, 120, 200, 0.08) 62%, transparent 72%)")) +
+        at("fec-lf fec-lf-ghost", disc(w * 0.05, "radial-gradient(circle, rgba(255, 220, 120, 0.5), transparent 70%)")) +
+        at("fec-lf fec-lf-ghost", disc(w * 0.24, "radial-gradient(circle, rgba(90, 160, 255, 0.14), rgba(90, 160, 255, 0.05) 64%, transparent 72%)"))
+      );
+    },
+  },
+  vignette: {
+    label: "暗角",
+    group: "light",
+    style:
+      "backdrop-filter: brightness(0.4) blur(4px); -webkit-mask-image: radial-gradient(ellipse 75% 65% at center, transparent 35%, #000 100%); mask-image: radial-gradient(ellipse 75% 65% at center, transparent 35%, #000 100%)",
+  },
+  oldfilm: {
+    label: "老电影",
+    group: "retro",
+    camera: true,
+    style: "backdrop-filter: sepia(0.85) contrast(1.45) brightness(0.9) saturate(0.9)",
+    build: () => {
+      let html =
+        `<i style="${FULL}; opacity: 0.55; overflow: hidden">${speckSvg("fec-noise-o", 0.9)}</i>` +
+        `<i style="${FULL}; background: radial-gradient(ellipse at center, transparent 45%, rgba(30, 15, 0, 0.75) 100%)"></i>` +
+        `<i class="fec-flicker" style="${FULL}; background: #000; opacity: 0"></i>`;
+      for (let i = 0; i < 3; i++)
+        html += `<i class="fec-scratch" style="position: absolute; top: 0; bottom: 0; left: 50%; width: ${i ? 2 : 3}px; background: linear-gradient(180deg, transparent, rgba(255, 250, 235, 0.55) 15%, rgba(255, 250, 235, 0.35) 80%, transparent); opacity: 0"></i>`;
+      for (let i = 0; i < 10; i++) {
+        const s = 6 + Math.round(hash(i + 3) * 18);
+        html += `<i class="fec-dust" style="position: absolute; left: 0; top: 0; width: ${s}px; height: ${Math.round(s * (0.5 + hash(i) * 0.8))}px; border-radius: 45% 55% 40% 60%; background: rgba(20, 12, 4, 0.8); opacity: 0"></i>`;
+      }
+      return html;
+    },
+  },
+  grain: { label: "胶片颗粒", group: "retro", style: "mix-blend-mode: overlay; opacity: 0.4", build: () => noiseSvg("fec-noise-f") },
+  letterbox: {
+    label: "电影宽银幕",
+    group: "retro",
+    build: () =>
+      '<i class="fec-bar" style="position: absolute; left: 0; right: 0; top: 0; height: 0; background: #000"></i><i class="fec-bar" style="position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: #000"></i>',
+  },
+  bokeh: {
+    label: "散景光斑",
+    group: "air",
+    style: "mix-blend-mode: screen; opacity: 0",
+    build: (w) => {
+      const colors = ["255, 196, 110", "255, 150, 160", "255, 226, 160", "255, 170, 80", "255, 205, 140"];
+      let html = "";
+      for (let i = 0; i < 18; i++) {
+        const size = Math.round(w * (0.06 + hash(i * 3) * 0.16));
+        const c = colors[i % colors.length];
+        html += `<i class="fec-bk" style="position: absolute; left: ${Math.round(hash(i * 7 + 1) * 100)}%; top: ${Math.round(hash(i * 5 + 2) * 100)}%; width: ${size}px; height: ${size}px; margin: ${-size / 2}px 0 0 ${-size / 2}px; border-radius: 50%; background: radial-gradient(circle, rgba(${c}, 0.42) 0 40%, rgba(${c}, 0.5) 60%, rgba(${c}, 0) 70%); filter: blur(${Math.round(4 + hash(i * 11) * 14)}px)"></i>`;
+      }
+      return html;
+    },
+  },
+  snow: {
+    label: "飘雪",
+    group: "air",
+    build: (w) => {
+      let html = "";
+      for (let i = 0; i < 80; i++) {
+        const near = hash(i * 13) ;
+        const size = Math.round((w / 1080) * (5 + near * near * 26));
+        html += `<i class="fec-flake" data-z="${near.toFixed(2)}" style="position: absolute; left: ${(hash(i * 17 + 4) * 100).toFixed(1)}%; top: 0; width: ${size}px; height: ${size}px; border-radius: 50%; background: radial-gradient(circle, #fff 0 35%, rgba(255, 255, 255, 0.6) 55%, transparent 72%); filter: blur(${near > 0.75 ? Math.round(near * 4) : 0}px); opacity: ${(0.55 + near * 0.45).toFixed(2)}"></i>`;
+      }
+      return html;
+    },
+  },
+  sparkle: {
+    label: "星光闪烁",
+    group: "air",
+    build: (w) => {
+      let html = "";
+      for (let i = 0; i < 12; i++) {
+        const size = Math.round((w / 1080) * (150 + hash(i * 29) * 230));
+        const ray = (rot, len, thick) =>
+          `<b style="position: absolute; left: ${50 - len / 2}%; top: 50%; width: ${len}%; height: ${thick}px; margin-top: ${-thick / 2}px; transform: rotate(${rot}deg); background: linear-gradient(90deg, transparent, rgba(255, 245, 220, 0.95), transparent)"></b>`;
+        html +=
+          `<i class="fec-star" style="position: absolute; left: ${Math.round(hash(i * 37 + 11) * 100)}%; top: ${Math.round(hash(i * 61 + 7) * 100)}%; width: ${size}px; height: ${size}px; margin: ${-size / 2}px 0 0 ${-size / 2}px; opacity: 0; filter: drop-shadow(0 0 6px rgba(255, 230, 170, 0.9))">` +
+          ray(0, 100, 4) + ray(90, 100, 4) + ray(45, 44, 2) + ray(-45, 44, 2) +
+          `<b style="position: absolute; inset: 30%; border-radius: 50%; background: radial-gradient(circle, #fff 0 14%, rgba(255, 236, 190, 0.7) 30%, transparent 70%)"></b></i>`;
+      }
+      return html;
+    },
+  },
 };
 
 export async function addEffect(api, { type, start = 0, duration = 2, amount = 1, whole = false } = {}) {
@@ -1796,18 +1983,8 @@ export async function addEffect(api, { type, start = 0, duration = 2, amount = 1
         .filter(Boolean)
         .join("; "),
     );
-    if (fx.html) el.innerHTML = fx.html;
-    if (fx.sparkles) {
-      // Placed the same way every time, so preview and export agree.
-      let html = "";
-      for (let i = 0; i < fx.sparkles; i++) {
-        const x = (i * 37 + 11) % 100;
-        const y = (i * 61 + 7) % 100;
-        const size = 60 + ((i * 29) % 70);
-        html += `<i class="fec-star" style="position: absolute; left: ${x}%; top: ${y}%; width: ${size}px; height: ${size}px; opacity: 0; background: radial-gradient(circle, #fff 0 10%, rgba(255, 236, 180, 0.9) 18%, rgba(255, 220, 150, 0.25) 40%, transparent 62%); clip-path: polygon(50% 0, 56% 44%, 100% 50%, 56% 56%, 50% 100%, 44% 56%, 0 50%, 44% 44%); filter: drop-shadow(0 0 8px #fff)"></i>`;
-      }
-      el.innerHTML = html;
-    }
+    if (fx.build) el.innerHTML = fx.build(width, height, d);
+    if (fx.chain) ensureFxChain(doc);
     root.appendChild(el);
     ensureEffectsScript(doc);
     return { ...describeClip(el), label: fx.label };
@@ -1851,45 +2028,151 @@ const EFFECTS_SCRIPT = `
   var num = function (el, a) { return parseFloat(el.getAttribute(a)) || 0; };
   // The same "random" numbers on every load, so preview and export agree.
   var rnd = function (i) { var x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x) - 0.5; };
-  var steps = function (s, d, every, fn) { var n = Math.min(400, Math.floor(d / every)); for (var i = 0; i < n; i++) fn(i, s + i * every); };
+  var steps = function (s, d, every, fn) { var n = Math.min(2000, Math.floor(d / every)); for (var i = 0; i < n; i++) fn(i, s + i * every); };
+  var W = root.offsetWidth || 1080, H = root.offsetHeight || 1920;
+  var byId = function (id) { return document.getElementById(id); };
+  var cM = byId("fec-fxc-m"), cT = byId("fec-fxc-t"), cD = byId("fec-fxc-d"), cR = byId("fec-fxc-r"), cB = byId("fec-fxc-b");
+  var split = function (px, t) { if (cR) { tl.set(cR, { attr: { dx: px } }, t); tl.set(cB, { attr: { dx: -px } }, t); } };
+  var blur = function (x, y, t) { if (cM) tl.set(cM, { attr: { stdDeviation: x + " " + y } }, t); };
+  var resetChain = function (t) { split(0, t); blur(0, 0, t); if (cD) tl.set(cD, { attr: { scale: 0 } }, t); };
   var FX = {
     shake: function (el, s, d, k) {
-      steps(s, d, 0.05, function (i, t) { tl.set(root, { x: rnd(i) * 40 * k, y: rnd(i + 99) * 40 * k, scale: 1 + 0.06 * k }, t); });
-      tl.set(root, { x: 0, y: 0, scale: 1 }, s + d);
+      var a = 34 * k;
+      tl.set(root, { scale: 1 + 0.07 * k }, s);
+      var px = 0, py = 0, pr = 0;
+      steps(s, d, 1 / 20, function (i, t) {
+        var x = rnd(i) * a, y = rnd(i + 99) * a, r = rnd(i + 7) * 1.6 * k;
+        tl.fromTo(root, { x: px, y: py, rotation: pr }, { x: x, y: y, rotation: r, duration: 1 / 20, ease: "sine.inOut", immediateRender: false }, t);
+        px = x; py = y; pr = r;
+        blur(Math.abs(x) * 0.12, Math.abs(y) * 0.12, t);
+      });
+      tl.set(root, { x: 0, y: 0, rotation: 0, scale: 1 }, s + d);
+      resetChain(s + d);
     },
     pulse: function (el, s, d, k) {
-      steps(s, d, 0.5, function (i, t) { tl.fromTo(root, { scale: 1 }, { scale: 1 + 0.08 * k, duration: 0.12, yoyo: true, repeat: 1, ease: "power2.out", immediateRender: false }, t); });
+      steps(s, d, 0.85, function (i, t) {
+        var A = 1 + 0.075 * k, B = 1 + 0.015 * k, C = 1 + 0.05 * k, no = { immediateRender: false };
+        tl.fromTo(root, { scale: 1 }, Object.assign({ scale: A, duration: 0.07, ease: "power2.out" }, no), t);
+        tl.fromTo(root, { scale: A }, Object.assign({ scale: B, duration: 0.1, ease: "power1.in" }, no), t + 0.07);
+        tl.fromTo(root, { scale: B }, Object.assign({ scale: C, duration: 0.06, ease: "power2.out" }, no), t + 0.17);
+        tl.fromTo(root, { scale: C }, Object.assign({ scale: 1, duration: 0.3, ease: "power2.inOut" }, no), t + 0.23);
+      });
       tl.set(root, { scale: 1 }, s + d);
     },
     zoomin: function (el, s, d, k) {
-      tl.fromTo(root, { scale: 1 }, { scale: 1 + 0.25 * k, duration: d, ease: "none", immediateRender: false }, s);
+      var back = d > 1.2 ? 0.35 : 0;
+      tl.fromTo(root, { scale: 1 }, { scale: 1 + 0.22 * k, duration: d - back, ease: "sine.inOut", immediateRender: false }, s);
+      if (back) tl.fromTo(root, { scale: 1 + 0.22 * k }, { scale: 1, duration: back, ease: "power2.inOut", immediateRender: false }, s + d - back);
+      tl.set(root, { scale: 1 }, s + d);
+    },
+    impact: function (el, s, d, k) {
+      var e = Math.min(d, 0.45);
+      tl.fromTo(root, { scale: 1 + 0.22 * k }, { scale: 1, duration: e, ease: "expo.out", immediateRender: false }, s);
+      tl.fromTo(el, { opacity: Math.min(1, 0.85 * k) }, { opacity: 0, duration: e * 0.8, ease: "power2.out", immediateRender: false }, s);
+      for (var i = 0; i < 8; i++) { var p = 1 - i / 8; split(Math.round(22 * k * p * p), s + (e * i) / 8); blur(10 * k * p * p, 10 * k * p * p, s + (e * i) / 8); }
+      resetChain(s + e);
       tl.set(root, { scale: 1 }, s + d);
     },
     glitch: function (el, s, d, k) {
-      steps(s, d, 0.8, function (i, t) {
-        for (var j = 0; j < 4; j++) {
-          var top = Math.abs(rnd(i * 7 + j)) * 160;
-          tl.set(root, { x: rnd(i * 5 + j) * 60 * k, filter: "hue-rotate(" + Math.round(rnd(i + j) * 180) + "deg) saturate(2)",
-            clipPath: "inset(" + top + "% 0 " + Math.max(0, 70 - top) + "% 0)" }, t + j * 0.04);
+      var bars = el.querySelectorAll(".fec-gb");
+      split(Math.round(3 * k), s);
+      tl.set(root, { scale: 1.035 }, s);
+      steps(s, d, 0.55, function (i, t) {
+        var n = 3 + Math.floor((rnd(i * 3) + 0.5) * 4);
+        for (var j = 0; j < n; j++) {
+          var tt = t + j * 0.045;
+          if (cT) tl.set(cT, { attr: { seed: 1 + i * 10 + j } }, tt);
+          if (cD) tl.set(cD, { attr: { scale: Math.round((90 + Math.abs(rnd(i + j * 5)) * 260) * k) } }, tt);
+          split(Math.round((8 + Math.abs(rnd(i * 7 + j)) * 30) * k), tt);
+          tl.set(root, { x: rnd(i * 5 + j) * 30 * k, scale: 1.12 + 0.08 * k }, tt);
+          bars.forEach(function (b, m) {
+            var on = rnd(i * 11 + j * 3 + m) > 0.1;
+            tl.set(b, { opacity: on ? 0.9 : 0, top: (rnd(i + j * 13 + m * 7) + 0.5) * 100 + "%", height: (0.4 + Math.abs(rnd(m + j + i * 2)) * 5) + "%" }, tt);
+          });
         }
-        tl.set(root, { x: 0, filter: "none", clipPath: "none" }, t + 0.2);
+        var end = t + n * 0.045;
+        tl.set(bars, { opacity: 0 }, end);
+        if (cD) tl.set(cD, { attr: { scale: 0 } }, end);
+        split(Math.round(3 * k), end);
+        tl.set(root, { x: 0, scale: 1.035 }, end);
       });
-      tl.set(root, { x: 0, filter: "none", clipPath: "none" }, s + d);
+      tl.set(bars, { opacity: 0 }, s + d);
+      tl.set(root, { x: 0, scale: 1 }, s + d);
+      resetChain(s + d);
+    },
+    rgbsplit: function (el, s, d, k) {
+      tl.set(root, { scale: 1.035 }, s);
+      steps(s, d, 1 / 15, function (i, t) { split(Math.round((7 + 7 * Math.sin(i * 0.7)) * k + 3), t); });
+      tl.set(root, { scale: 1 }, s + d);
+      resetChain(s + d);
+    },
+    vhs: function (el, s, d, k) {
+      var band = el.querySelector(".fec-vhs-band");
+      if (band) tl.fromTo(band, { top: "-12%" }, { top: "108%", duration: Math.max(0.8, Math.min(d, 2.5)), ease: "none", repeat: Math.max(0, Math.floor(d / 2.5) - 1), immediateRender: false }, s);
+      tl.set(root, { scale: 1.025 }, s);
+      steps(s, d, 1 / 12, function (i, t) { split(Math.round((4 + Math.abs(rnd(i)) * 3) * k), t); tl.set(root, { x: rnd(i) * 4 * k }, t); });
+      tl.set(root, { scale: 1 }, s + d);
+      el.querySelectorAll(".fec-tc").forEach(function (tc, i) { if (i) { tl.set(tc, { opacity: 1 }, s + i); tl.set(tc.previousSibling, { opacity: 0 }, s + i); } });
+      tl.set(root, { x: 0 }, s + d);
+      resetChain(s + d);
     },
     flash: function (el, s, d, k) {
-      steps(s, d, 0.6, function (i, t) { tl.fromTo(el, { opacity: 0 }, { opacity: 0.9 * Math.min(1, k), duration: 0.08, yoyo: true, repeat: 1, immediateRender: false }, t); });
+      var every = d < 1 ? d : 0.75;
+      steps(s, d, every, function (i, t) {
+        tl.fromTo(el, { opacity: 0 }, { opacity: Math.min(1, 0.95 * k), duration: 0.05, ease: "none", immediateRender: false }, t);
+        tl.to(el, { opacity: 0, duration: Math.min(0.45, every - 0.06), ease: "power2.out" }, t + 0.05);
+      });
+    },
+    lightleak: function (el, s, d, k) {
+      var e = Math.min(0.8, d / 3);
+      tl.fromTo(el, { opacity: 0 }, { opacity: Math.min(1, k), duration: e, ease: "sine.out", immediateRender: false }, s);
+      tl.to(el, { opacity: 0, duration: e, ease: "sine.in" }, s + d - e);
+      el.querySelectorAll(".fec-leak").forEach(function (b, i) {
+        tl.fromTo(b, { x: -W * 0.15 * (i % 2 ? -1 : 1), y: H * 0.05 * i, scale: 0.85 }, { x: W * 0.25 * (i % 2 ? -1 : 1), y: -H * 0.08, scale: 1.2, duration: d, ease: "sine.inOut", immediateRender: false }, s);
+      });
+    },
+    bloom: function (el, s, d, k) {
+      var e = Math.min(0.6, d / 3);
+      tl.fromTo(el, { opacity: 0 }, { opacity: Math.min(1, 0.6 * k), duration: e, ease: "sine.out", immediateRender: false }, s);
+      tl.to(el, { opacity: 0, duration: e, ease: "sine.in" }, s + d - e);
+    },
+    lensflare: function (el, s, d, k) {
+      var e = Math.min(0.6, d / 3), cx = W / 2, cy = H / 2;
+      tl.fromTo(el, { opacity: 0 }, { opacity: Math.min(1, 0.95 * k), duration: e, ease: "sine.out", immediateRender: false }, s);
+      tl.to(el, { opacity: 0, duration: e, ease: "sine.in" }, s + d - e);
+      var sx0 = W * 0.12, sy0 = H * 0.2, sx1 = W * 0.88, sy1 = H * 0.27;
+      var f = [0.45, -0.25, -0.6, -1.0];
+      el.querySelectorAll(".fec-lf").forEach(function (n) {
+        var w = n.offsetWidth || 0, h = n.offsetHeight || 0;
+        var pos = function (sx, sy) {
+          if (n.classList.contains("fec-lf-ghost")) { var g = f[Array.prototype.indexOf.call(el.querySelectorAll(".fec-lf-ghost"), n)]; return { x: cx + (sx - cx) * g - w / 2, y: cy + (sy - cy) * g - h / 2 }; }
+          return { x: sx - w / 2, y: sy - h / 2 };
+        };
+        var a = pos(sx0, sy0), b = pos(sx1, sy1);
+        tl.fromTo(n, { x: a.x, y: a.y }, { x: b.x, y: b.y, duration: d, ease: "sine.inOut", immediateRender: false }, s);
+      });
+    },
+    vignette: function (el, s, d, k) {
+      var e = Math.min(0.4, d / 4);
+      tl.fromTo(el, { opacity: 0 }, { opacity: Math.min(1, 0.85 * k), duration: e, immediateRender: false }, s);
+      tl.to(el, { opacity: 0, duration: e }, s + d - e);
+    },
+    oldfilm: function (el, s, d, k) {
+      var noise = el.querySelector(".fec-noise"), flick = el.querySelector(".fec-flicker");
+      var scratches = el.querySelectorAll(".fec-scratch"), dust = el.querySelectorAll(".fec-dust");
+      steps(s, d, 1 / 12, function (i, t) {
+        if (noise) tl.set(noise, { x: Math.round(rnd(i) * 80), y: Math.round(rnd(i + 50) * 80) }, t);
+        if (flick) tl.set(flick, { opacity: Math.max(0, (0.06 + rnd(i + 3) * 0.1) * k) }, t);
+        tl.set(root, { y: Math.round(rnd(i + 17) * 3 * k) }, t);
+        scratches.forEach(function (sc, m) { var on = rnd(i * 3 + m * 31) > 0.15 - m * 0.1; tl.set(sc, { opacity: on ? 0.8 : 0, left: (rnd(i * 2 + m * 13) + 0.5) * 100 + "%" }, t); });
+        dust.forEach(function (ds, m) { var on = rnd(i * 5 + m * 17) > 0.25; tl.set(ds, { opacity: on ? 0.85 : 0, x: (rnd(i + m * 7) + 0.5) * W, y: (rnd(i * 3 + m) + 0.5) * H, rotation: rnd(i + m) * 180 }, t); });
+      });
+      tl.set(root, { y: 0 }, s + d);
     },
     grain: function (el, s, d, k) {
       tl.set(el, { opacity: Math.min(0.9, 0.4 * k) }, s);
       var noise = el.querySelector(".fec-noise");
       if (noise) steps(s, d, 1 / 24, function (i, t) { tl.set(noise, { x: Math.round(rnd(i) * 80), y: Math.round(rnd(i + 50) * 80) }, t); });
-    },
-    vignette: function (el, s, d, k) { tl.set(el, { opacity: Math.min(1, k) }, s); },
-    vhs: function (el, s, d, k) {
-      var band = el.querySelector(".fec-vhs-band");
-      if (band) tl.fromTo(band, { top: "-10%" }, { top: "105%", duration: Math.max(0.5, d), ease: "none", immediateRender: false }, s);
-      steps(s, d, 0.07, function (i, t) { tl.set(root, { x: rnd(i) * 6 * k }, t); });
-      tl.set(root, { x: 0 }, s + d);
     },
     letterbox: function (el, s, d, k) {
       var bars = el.querySelectorAll(".fec-bar"), h = (12 * Math.min(1.5, k)) + "%";
@@ -1897,22 +2180,66 @@ const EFFECTS_SCRIPT = `
       tl.fromTo(bars, { height: "0%" }, { height: h, duration: e, ease: "power2.out", immediateRender: false }, s);
       tl.to(bars, { height: "0%", duration: e, ease: "power2.in" }, s + d - e);
     },
-    lightleak: function (el, s, d, k) {
-      tl.fromTo(el, { xPercent: -25, opacity: 0 }, { xPercent: 25, opacity: Math.min(1, 0.9 * k), duration: d / 2, ease: "sine.inOut", immediateRender: false }, s);
-      tl.to(el, { xPercent: 40, opacity: 0, duration: d / 2, ease: "sine.inOut" }, s + d / 2);
+    bokeh: function (el, s, d, k) {
+      var e = Math.min(0.8, d / 3);
+      tl.fromTo(el, { opacity: 0 }, { opacity: Math.min(1, 0.9 * k), duration: e, ease: "sine.out", immediateRender: false }, s);
+      tl.to(el, { opacity: 0, duration: e, ease: "sine.in" }, s + d - e);
+      el.querySelectorAll(".fec-bk").forEach(function (b, i) {
+        tl.fromTo(b, { y: 0, x: 0, scale: 0.9 }, { y: -H * (0.04 + Math.abs(rnd(i)) * 0.1) * d / 3, x: rnd(i + 4) * W * 0.05, scale: 1.1, duration: d, ease: "sine.inOut", immediateRender: false }, s);
+        tl.fromTo(b, { opacity: 0.35 }, { opacity: 1, duration: 0.9 + Math.abs(rnd(i * 3)) * 1.2, yoyo: true, repeat: Math.max(1, Math.ceil(d / 1.2)), ease: "sine.inOut", immediateRender: false }, s);
+      });
+    },
+    snow: function (el, s, d, k) {
+      var e = Math.min(0.6, d / 3);
+      tl.fromTo(el, { opacity: 0 }, { opacity: Math.min(1, k), duration: e, immediateRender: false }, s);
+      tl.to(el, { opacity: 0, duration: e }, s + d - e);
+      var top = -H * 0.04, bottom = H * 1.04;
+      el.querySelectorAll(".fec-flake").forEach(function (f, i) {
+        var z = parseFloat(f.getAttribute("data-z")) || 0.5;
+        var speed = H * (0.08 + z * 0.22) * Math.max(0.6, k), y = top + (rnd(i * 3) + 0.5) * (bottom - top), t = s;
+        tl.set(f, { y: y }, s);
+        for (var guard = 0; t < s + d && guard < 200; guard++) {
+          var dur = (bottom - y) / speed;
+          tl.fromTo(f, { y: y }, { y: bottom, duration: dur, ease: "none", immediateRender: false }, t);
+          t += dur; y = top;
+        }
+        var sway = 1.5 + Math.abs(rnd(i)) * 2;
+        var amp = W * 0.015 * (1 + z) * (rnd(i + 9) > 0 ? 1 : -1);
+        tl.fromTo(f, { x: -amp }, { x: amp, duration: sway, yoyo: true, repeat: Math.max(1, Math.ceil(d / sway)), ease: "sine.inOut", immediateRender: false }, s);
+      });
     },
     sparkle: function (el, s, d, k) {
       el.querySelectorAll(".fec-star").forEach(function (star, i) {
-        steps(s + (i % 5) * 0.17, d - (i % 5) * 0.17, 0.9, function (j, t) {
-          tl.fromTo(star, { opacity: 0, scale: 0.3, rotation: 0 }, { opacity: Math.min(1, k), scale: 1.2, rotation: 45, duration: 0.3, yoyo: true, repeat: 1, ease: "sine.inOut", immediateRender: false }, t);
+        var off = Math.abs(rnd(i * 7)) * 1.2;
+        steps(s + off, d - off, 1.1 + Math.abs(rnd(i)) * 0.6, function (j, t) {
+          tl.fromTo(star, { opacity: 0, scale: 0.2, rotation: -15 }, { opacity: Math.min(1, k), scale: 1, rotation: 10, duration: 0.35, ease: "sine.out", immediateRender: false }, t);
+          tl.to(star, { opacity: 0, scale: 0.4, rotation: 30, duration: 0.4, ease: "sine.in" }, t + 0.35);
         });
       });
     }
   };
+  var CHAIN = { shake: 1, impact: 1, glitch: 1, rgbsplit: 1, vhs: 1 };
+  var spans = [];
+  root.querySelectorAll("[data-fec-fx]").forEach(function (el) {
+    if (CHAIN[el.getAttribute("data-fec-fx")]) spans.push([num(el, "data-start"), num(el, "data-start") + num(el, "data-duration")]);
+  });
+  if (spans.length && byId("fec-fxc")) {
+    // The chain filter is on only while one of its effects runs.
+    tl.set(root, { filter: "none" }, 0);
+    spans.sort(function (a, b) { return a[0] - b[0]; });
+    var cur = spans[0].slice();
+    spans.slice(1).concat([[Infinity, Infinity]]).forEach(function (sp) {
+      if (sp[0] <= cur[1]) { cur[1] = Math.max(cur[1], sp[1]); return; }
+      tl.set(root, { filter: "url(#fec-fxc)" }, cur[0]);
+      tl.set(root, { filter: "none" }, cur[1]);
+      cur = sp.slice();
+    });
+  }
   root.querySelectorAll("[data-fec-fx]").forEach(function (el) {
     var f = FX[el.getAttribute("data-fec-fx")];
     var d = num(el, "data-duration");
-    if (f && d > 0) f(el, num(el, "data-start"), d, parseFloat(el.getAttribute("data-fec-amount")) || 1);
+    // Never at a negative time: GSAP would shift the whole timeline to make room.
+    if (f && d > 0) f(el, Math.max(0, num(el, "data-start")), d, parseFloat(el.getAttribute("data-fec-amount")) || 1);
   });
   // Text: split into letters where the animation needs them.
   var letters = function (el) {

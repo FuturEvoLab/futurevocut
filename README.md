@@ -35,7 +35,7 @@ The quick bar above the editor is simple mode:
 - **Background music**: pick a song and it fills the video (repeating if short), fades in and out, and dips whenever someone speaks
 - **Transitions**: dissolve, push, wipe, zoom, circle, spin, blur, glitch, flash, dip to black. The two shots really overlap (using spare footage, so the shot after the cut keeps its timing and sound, and the sound crossfades); on every cut, mixed, or per cut; hover a swatch to see it play
 - **Filters and adjustments**: vivid, film, B&W, retro, warm, cool, Japanese, cyber, teal-orange, faded, with strength; brightness, contrast, saturation, warmth; for every shot or the selected one
-- **Picture effects**: shake, pulse, push-in, glitch, flash, film grain, vignette, VHS, letterbox, light leak, sparkles, on their own effects track (move and trim them like clips)
+- **Picture effects** (18, in 5 groups): camera (shake, heartbeat, push-in, impact), glitch (tearing with RGB split, chromatic aberration, VHS), light (flash, light leak, dreamy glow, lens flare, vignette), retro (old film, film grain, letterbox), atmosphere (bokeh, snow, sparkles). On their own effects track (move and trim them like clips); they stack
 - **Text animations**: typewriter, pop, rise, bounce, blur in, letter by letter, wave
 - **Text looks**: big title, variety-show outline, banner, corner label, subtitle
 - **Captions**: recognises Chinese speech on your computer and puts the captions on their own track, in 5 looks (classic, variety-show yellow, boxed, bouncy pop, soft) with position and size
