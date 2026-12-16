@@ -30,6 +30,12 @@ import {
   removeBackgroundMusic,
   setBackgroundMusic,
   setClipTransition,
+  setFilter,
+  addEffect,
+  setTextAnimation,
+  FILTERS,
+  EFFECTS,
+  TEXT_ANIMATIONS,
   setCutTransition,
   listCuts,
   EDGE_TYPES,
@@ -367,6 +373,64 @@ function buildServer({ api, activity, editorUrl }) {
       annotations: editing,
     },
     (args) => edit(`转场：${TRANSITIONS[args.type] ?? "无"}`, () => setCutTransition(api, args)),
+  );
+
+  server.registerTool(
+    "set_filter",
+    {
+      title: "Filter and colour adjustments",
+      description: `Colour filter and adjustments for one video/image clip (id) or every one (no id). filter: ${Object.entries(FILTERS)
+        .map(([k, f]) => `${k} = ${f.label}`)
+        .join("; ")}; none removes it. intensity 0–1. brightness, contrast, saturation, warmth: -100…100, 0 = unchanged. Fields left out keep their value. Check with view_frame.`,
+      inputSchema: {
+        id: z.string().optional(),
+        filter: z.enum([...Object.keys(FILTERS), "none"]).optional(),
+        intensity: z.number().min(0).max(1).optional(),
+        brightness: z.number().min(-100).max(100).optional(),
+        contrast: z.number().min(-100).max(100).optional(),
+        saturation: z.number().min(-100).max(100).optional(),
+        warmth: z.number().min(-100).max(100).optional(),
+      },
+      annotations: editing,
+    },
+    (args) => edit(`滤镜和调节${args.filter && args.filter !== "none" ? `（${FILTERS[args.filter].label}）` : ""}`, () => setFilter(api, args)),
+  );
+
+  server.registerTool(
+    "add_effect",
+    {
+      title: "Add a picture effect",
+      description: `An effect over a stretch of time, on its own effects track (move, trim or delete it like any clip). Camera effects move the whole picture: shake = 震屏, pulse = 心跳缩放, zoomin = 镜头推近, glitch = 故障. Overlays: ${Object.entries(EFFECTS)
+        .filter(([, e]) => !e.camera)
+        .map(([k, e]) => `${k} = ${e.label}`)
+        .join("; ")}. amount 0.1–2 (1 = normal). whole = the whole video. Check with view_frame.`,
+      inputSchema: {
+        type: z.enum(Object.keys(EFFECTS)),
+        start: seconds.default(0),
+        duration: z.number().positive().default(2),
+        amount: z.number().min(0.1).max(2).default(1),
+        whole: z.boolean().default(false),
+      },
+      annotations: editing,
+    },
+    (args) => edit(`特效：${EFFECTS[args.type].label}`, () => addEffect(api, args)),
+  );
+
+  server.registerTool(
+    "set_text_animation",
+    {
+      title: "Animate text",
+      description: `How a text clip (id) or every text clip (no id) comes in: ${Object.entries(TEXT_ANIMATIONS)
+        .map(([k, l]) => `${k} = ${l}`)
+        .join("; ")}; none removes it. duration = how long the entrance takes.`,
+      inputSchema: {
+        id: z.string().optional(),
+        type: z.enum([...Object.keys(TEXT_ANIMATIONS), "none"]),
+        duration: z.number().min(0.2).max(3).default(0.8),
+      },
+      annotations: editing,
+    },
+    (args) => edit(`文字动画：${TEXT_ANIMATIONS[args.type] ?? "无"}`, () => setTextAnimation(api, args)),
   );
 
   server.registerTool(

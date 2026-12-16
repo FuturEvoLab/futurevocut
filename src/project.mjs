@@ -440,6 +440,7 @@ function round2(n) {
 }
 
 function kindOf(el) {
+  if (el.hasAttribute("data-fec-fx")) return "effect";
   const tag = el.tagName.toLowerCase();
   if (tag === "video" || tag === "audio") return tag;
   if (tag === "img") return "image";
@@ -470,6 +471,12 @@ function describeClip(el) {
   }
   if (kind === "text") clip.text = el.textContent.trim().slice(0, 300);
   if (el.hasAttribute("data-fec-bgm")) clip.music = true;
+  if (kind === "effect") {
+    clip.effect = el.getAttribute("data-fec-fx");
+    clip.amount = num(el.getAttribute("data-fec-amount"), 1);
+  }
+  if (el.getAttribute("data-fec-look")) clip.filter = readLook(el);
+  if (el.getAttribute("data-fec-anim")) clip.animation = el.getAttribute("data-fec-anim");
   if (el.getAttribute("data-fec-x")) clip.transition = `${el.getAttribute("data-fec-x")} from ${el.getAttribute("data-fec-from")}`;
   for (const side of ["in", "out"]) {
     const t = el.getAttribute(`data-fec-${side}`);
@@ -1254,6 +1261,14 @@ const TRANSITION_SCRIPT = `
   var tl = root && window.__timelines && window.__timelines[root.getAttribute("data-composition-id")];
   if (!tl || !window.gsap) return;
   var num = function (el, a) { return parseFloat(el.getAttribute(a)) || 0; };
+  // A clip's own filter (data-fec-filter) stays on under the transition's.
+  var F = function (el, o) {
+    var b = el.getAttribute("data-fec-filter");
+    if (!b || !o.filter) return o;
+    var c = Object.assign({}, o);
+    c.filter = o.filter === "none" ? b : b + " " + o.filter;
+    return c;
+  };
   var EDGE = {
     fade: [{ opacity: 0 }, { opacity: 1 }, { opacity: 0 }],
     flash: [{ filter: "brightness(6)" }, { filter: "brightness(1)" }, { filter: "brightness(6)" }],
@@ -1268,13 +1283,13 @@ const TRANSITION_SCRIPT = `
       var fx = EDGE[v[0]];
       var d = Math.min(parseFloat(v[1]) || 0.4, dur / 2);
       if (!fx || !(d > 0)) return;
-      if (side === "in") tl.fromTo(el, fx[0], Object.assign({ duration: d, ease: "power2.out", immediateRender: false }, fx[1]), start);
-      else tl.fromTo(el, fx[1], Object.assign({ duration: d, ease: "power2.in", immediateRender: false }, fx[2]), start + dur - d);
+      if (side === "in") tl.fromTo(el, F(el, fx[0]), Object.assign({ duration: d, ease: "power2.out", immediateRender: false }, F(el, fx[1])), start);
+      else tl.fromTo(el, F(el, fx[1]), Object.assign({ duration: d, ease: "power2.in", immediateRender: false }, F(el, fx[2])), start + dur - d);
     });
   });
   // Overlaps: "top" is whichever shot is drawn above; it carries the effect.
   var go = function (el, from, to, s, d, ease) {
-    tl.fromTo(el, from, Object.assign({ duration: d, ease: ease || "power2.inOut", immediateRender: false }, to), s);
+    tl.fromTo(el, F(el, from), Object.assign({ duration: d, ease: ease || "power2.inOut", immediateRender: false }, F(el, to)), s);
   };
   var X = {
     dissolve: function (a, b, s, d, bTop) { bTop ? go(b, { opacity: 0 }, { opacity: 1 }, s, d, "none") : go(a, { opacity: 1 }, { opacity: 0 }, s, d, "none"); },
@@ -1303,9 +1318,9 @@ const TRANSITION_SCRIPT = `
       var top = bTop ? b : a, n = 8, x = [-60, 45, -25, 80, -90, 30, -15, 0];
       for (var i = 0; i < n; i++) {
         var shown = bTop ? i % 2 === 1 || i === n - 1 : i % 2 === 0 && i !== n - 1;
-        tl.set(top, { x: x[i], opacity: shown ? 1 : 0, filter: i === n - 1 ? "none" : "hue-rotate(" + i * 45 + "deg) saturate(3)" }, s + (i * d) / n);
+        tl.set(top, F(top, { x: x[i], opacity: shown ? 1 : 0, filter: i === n - 1 ? "none" : "hue-rotate(" + i * 45 + "deg) saturate(3)" }), s + (i * d) / n);
       }
-      tl.set(top, { x: 0, filter: "none", opacity: bTop ? 1 : 0 }, s + d);
+      tl.set(top, F(top, { x: 0, filter: "none", opacity: bTop ? 1 : 0 }), s + d);
     }
   };
   root.querySelectorAll("[data-fec-x]").forEach(function (b) {
@@ -1572,6 +1587,388 @@ export async function addTransitions(api, { type = "dissolve", duration = 0.6, e
   });
 }
 
+// ── Filters and adjustments (CapCut's 滤镜 / 调节) ─────────────────────────────
+/**
+ * A filter is a colour matrix (an SVG filter in the page) and/or CSS filter
+ * functions, scaled by intensity 0–1. Adjustments add on top. The clip's
+ * filter is also kept in data-fec-filter so transitions can animate on top of it.
+ */
+const I_MATRIX = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+export const FILTERS = {
+  vivid: { label: "鲜艳", css: [["saturate", 1.45], ["contrast", 1.08]] },
+  film: {
+    label: "胶片",
+    matrix: [0.9, 0.1, 0.05, 0, 0.03, 0.05, 0.85, 0.1, 0, 0.02, 0.05, 0.1, 0.75, 0, 0.04, 0, 0, 0, 1, 0],
+    css: [["contrast", 0.95], ["saturate", 0.85]],
+  },
+  bw: { label: "黑白", css: [["grayscale", 1], ["contrast", 1.15]] },
+  retro: { label: "复古", css: [["sepia", 0.55], ["contrast", 1.05], ["saturate", 1.1], ["brightness", 0.97]] },
+  warm: { label: "暖阳", matrix: [1.12, 0, 0, 0, 0.02, 0, 1.02, 0, 0, 0, 0, 0, 0.84, 0, 0, 0, 0, 0, 1, 0], css: [["saturate", 1.1]] },
+  cool: { label: "冷调", matrix: [0.88, 0, 0, 0, 0, 0, 0.98, 0, 0, 0, 0, 0, 1.14, 0, 0.02, 0, 0, 0, 1, 0] },
+  japan: {
+    label: "日系",
+    matrix: [0.92, 0, 0, 0, 0.06, 0, 0.96, 0, 0, 0.06, 0, 0, 0.96, 0, 0.08, 0, 0, 0, 1, 0],
+    css: [["brightness", 1.08], ["saturate", 0.82], ["contrast", 0.9]],
+  },
+  cyber: {
+    label: "赛博",
+    matrix: [1.1, 0, 0.15, 0, 0, 0, 0.82, 0.1, 0, 0, 0.12, 0, 1.25, 0, 0.05, 0, 0, 0, 1, 0],
+    css: [["contrast", 1.15], ["saturate", 1.3]],
+  },
+  tealorange: {
+    label: "青橙",
+    matrix: [1.12, 0.05, -0.1, 0, 0, 0, 1, 0, 0, 0, -0.08, 0.05, 1.05, 0, 0.03, 0, 0, 0, 1, 0],
+    css: [["saturate", 1.15], ["contrast", 1.05]],
+  },
+  faded: { label: "褪色", css: [["contrast", 0.82], ["brightness", 1.08], ["saturate", 0.7]] },
+};
+const CSS_IDENTITY = { saturate: 1, contrast: 1, brightness: 1, grayscale: 0, sepia: 0 };
+
+function filterMarkup(id, matrix) {
+  return `<filter id="${id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${matrix.join(" ")}"/></filter>`;
+}
+
+/** The page's hidden <svg> that holds colour matrices; one per filter, intensity and warmth used. */
+function ensureFilterDef(doc, id, matrix) {
+  let defs = doc.getElementById("fec-filter-defs");
+  if (!defs) {
+    const holder = doc.createElement("div");
+    holder.innerHTML =
+      '<svg id="fec-filter-defs" width="0" height="0" aria-hidden="true" style="position: absolute; width: 0; height: 0; overflow: hidden"></svg>';
+    defs = holder.firstChild;
+    doc.body.insertBefore(defs, doc.body.firstChild);
+  }
+  if (!doc.getElementById(id)) defs.innerHTML += filterMarkup(id, matrix);
+}
+
+const mix = (a, b, k) => round2(a + (b - a) * k);
+
+/** CSS filter text for a look; registers the colour matrices it needs. */
+function lookFilter(doc, look) {
+  const parts = [];
+  const f = FILTERS[look.filter];
+  const k = Math.min(1, Math.max(0, look.intensity ?? 1));
+  if (f && k > 0) {
+    if (f.matrix) {
+      const id = `fec-${look.filter}-${Math.round(k * 100)}`;
+      ensureFilterDef(doc, id, f.matrix.map((v, i) => mix(I_MATRIX[i], v, k)));
+      parts.push(`url(#${id})`);
+    }
+    for (const [fn, v] of f.css ?? []) parts.push(`${fn}(${mix(CSS_IDENTITY[fn], v, k)})`);
+  }
+  const w = Math.round(look.warmth ?? 0);
+  if (w) {
+    const t = w / 100;
+    const id = `fec-temp-${w < 0 ? "c" : "w"}${Math.abs(w)}`;
+    ensureFilterDef(doc, id, [1 + 0.12 * t, 0, 0, 0, 0, 0, 1 + 0.02 * t, 0, 0, 0, 0, 0, 1 - 0.14 * t, 0, 0, 0, 0, 0, 1, 0]);
+    parts.push(`url(#${id})`);
+  }
+  if (look.brightness) parts.push(`brightness(${round2(1 + look.brightness / 200)})`);
+  if (look.contrast) parts.push(`contrast(${round2(1 + look.contrast / 200)})`);
+  if (look.saturation) parts.push(`saturate(${round2(Math.max(0, 1 + look.saturation / 100))})`);
+  return parts.join(" ");
+}
+
+function readLook(el) {
+  try {
+    return JSON.parse(el.getAttribute("data-fec-look") ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Filter and adjustments for one clip (id) or every video and image. Each
+ * field is optional and kept from before when left out; filter "none" removes
+ * the filter, adjustments run -100…100 (0 = unchanged).
+ */
+export async function setFilter(api, { id, filter, intensity, brightness, contrast, saturation, warmth } = {}) {
+  if (filter !== undefined && filter !== "none" && !FILTERS[filter]) {
+    throw new Error(`滤镜只能是：${Object.keys(FILTERS).join(" / ")} / none`);
+  }
+  const clamp = (v) => (v === undefined ? undefined : Math.max(-100, Math.min(100, Math.round(Number(v) || 0))));
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    let targets;
+    if (id) {
+      const { el } = clipById(doc, id);
+      if (!["video", "image"].includes(kindOf(el))) throw new Error("滤镜只能加在视频和图片上");
+      targets = [el];
+    } else {
+      targets = timedClips(root).filter((el) => ["video", "image"].includes(kindOf(el)));
+      if (!targets.length) throw new Error("时间轴上还没有视频或图片");
+    }
+    ensureTransitionScript(doc);
+    for (const el of targets) {
+      const look = { ...readLook(el) };
+      if (filter !== undefined) look.filter = filter === "none" ? undefined : filter;
+      if (intensity !== undefined) look.intensity = Math.min(1, Math.max(0, Number(intensity)));
+      for (const [key, v] of Object.entries({ brightness, contrast, saturation, warmth })) {
+        if (v !== undefined) look[key] = clamp(v) || undefined;
+      }
+      const clean = Object.fromEntries(Object.entries(look).filter(([, v]) => v !== undefined));
+      if (!clean.filter) delete clean.intensity;
+      const css = lookFilter(doc, clean);
+      el.setAttribute("style", patchStyle(el.getAttribute("style"), { filter: css || null }));
+      if (css) {
+        el.setAttribute("data-fec-filter", css);
+        el.setAttribute("data-fec-look", JSON.stringify(clean));
+      } else {
+        el.removeAttribute("data-fec-filter");
+        el.removeAttribute("data-fec-look");
+      }
+    }
+    const first = readLook(targets[0]);
+    return {
+      clips: targets.map((el) => el.getAttribute("id")),
+      look: first,
+      label: first.filter ? FILTERS[first.filter].label : "无滤镜",
+    };
+  });
+}
+
+// ── Effects (CapCut's 画面特效) ───────────────────────────────────────────────
+/**
+ * An effect is a clip of its own on an effects track, over a stretch of time.
+ * Overlays draw on top of the picture; camera effects move the whole frame.
+ */
+export const EFFECTS = {
+  shake: { label: "震屏", camera: true },
+  pulse: { label: "心跳缩放", camera: true },
+  zoomin: { label: "镜头推近", camera: true },
+  glitch: { label: "故障", camera: true },
+  flash: { label: "闪光", style: "background: #ffffff; opacity: 0" },
+  grain: {
+    label: "胶片颗粒",
+    style: "mix-blend-mode: overlay; opacity: 0.4",
+    // Inline SVG noise, larger than the frame so it can jitter without showing an edge.
+    html:
+      '<svg class="fec-noise" style="position: absolute; left: -10%; top: -10%; width: 120%; height: 120%" xmlns="http://www.w3.org/2000/svg">' +
+      '<filter id="fec-noise-f" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>' +
+      '<feColorMatrix type="matrix" values="2 0 0 0 -0.5 2 0 0 0 -0.5 2 0 0 0 -0.5 0 0 0 0 1"/></filter>' +
+      '<rect width="100%" height="100%" filter="url(#fec-noise-f)"/></svg>',
+  },
+  vignette: { label: "暗角", style: "background: radial-gradient(ellipse at center, transparent 45%, rgba(0, 0, 0, 0.85) 100%)" },
+  vhs: {
+    label: "录像带",
+    style: "color: #fff; font: 700 52px/1 'Courier New', monospace; text-shadow: 3px 0 #f0f, -3px 0 #0ff",
+    html:
+      '<i style="position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.28) 0 2px, transparent 2px 5px)"></i>' +
+      '<span class="fec-vhs-band" style="position: absolute; left: 0; right: 0; top: 0; height: 9%; background: rgba(255, 255, 255, 0.14); mix-blend-mode: screen"></span>' +
+      '<span style="position: absolute; left: 6%; top: 5%">▶ PLAY</span>' +
+      '<span style="position: absolute; right: 6%; bottom: 6%; font-size: 40px">SP 0:00:00</span>',
+  },
+  letterbox: {
+    label: "电影宽银幕",
+    html: '<i class="fec-bar" style="position: absolute; left: 0; right: 0; top: 0; height: 0; background: #000"></i><i class="fec-bar" style="position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: #000"></i>',
+  },
+  lightleak: {
+    label: "漏光",
+    style:
+      "background: radial-gradient(circle at 20% 30%, rgba(255, 150, 60, 0.75), transparent 45%), radial-gradient(circle at 80% 70%, rgba(255, 60, 120, 0.55), transparent 50%); mix-blend-mode: screen",
+  },
+  sparkle: { label: "星光闪烁", sparkles: 14 },
+};
+
+export async function addEffect(api, { type, start = 0, duration = 2, amount = 1, whole = false } = {}) {
+  const fx = EFFECTS[type];
+  if (!fx) throw new Error(`特效只能是：${Object.keys(EFFECTS).join(" / ")}`);
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    const length = timedClips(root)
+      .filter((el) => !el.hasAttribute("data-fec-bgm") && !el.hasAttribute("data-fec-fx") && el.getAttribute("id") !== "captions")
+      .reduce((n, el) => Math.max(n, num(el.getAttribute("data-start")) + num(el.getAttribute("data-duration"), 0)), 0);
+    if (length <= 0) throw new Error("时间轴上还没有内容");
+    let s = whole ? 0 : round2(Math.max(0, Math.min(Number(start) || 0, length - 0.2)));
+    const d = whole ? round2(length) : round2(Math.max(0.2, Math.min(Number(duration) || 2, length - s)));
+    const { width, height } = canvasSize(root);
+    const el = doc.createElement("div");
+    el.setAttribute("id", uniqueId(doc, "effect"));
+    el.setAttribute("class", "clip");
+    el.setAttribute("data-fec-fx", type);
+    el.setAttribute("data-fec-amount", String(round2(Math.min(2, Math.max(0.1, Number(amount) || 1)))));
+    el.setAttribute("data-start", String(s));
+    el.setAttribute("data-duration", String(d));
+    el.setAttribute("data-track-index", String(freeTrack(root, s, s + d)));
+    el.setAttribute(
+      "style",
+      [`position: absolute`, `left: 0`, `top: 0`, `width: ${width}px`, `height: ${height}px`, `pointer-events: none`, `overflow: hidden`, `z-index: 900`, fx.style ?? ""]
+        .filter(Boolean)
+        .join("; "),
+    );
+    if (fx.html) el.innerHTML = fx.html;
+    if (fx.sparkles) {
+      // Placed the same way every time, so preview and export agree.
+      let html = "";
+      for (let i = 0; i < fx.sparkles; i++) {
+        const x = (i * 37 + 11) % 100;
+        const y = (i * 61 + 7) % 100;
+        const size = 60 + ((i * 29) % 70);
+        html += `<i class="fec-star" style="position: absolute; left: ${x}%; top: ${y}%; width: ${size}px; height: ${size}px; opacity: 0; background: radial-gradient(circle, #fff 0 10%, rgba(255, 236, 180, 0.9) 18%, rgba(255, 220, 150, 0.25) 40%, transparent 62%); clip-path: polygon(50% 0, 56% 44%, 100% 50%, 56% 56%, 50% 100%, 44% 56%, 0 50%, 44% 44%); filter: drop-shadow(0 0 8px #fff)"></i>`;
+      }
+      el.innerHTML = html;
+    }
+    root.appendChild(el);
+    ensureEffectsScript(doc);
+    return { ...describeClip(el), label: fx.label };
+  });
+}
+
+// ── Text animations (CapCut's 文字动画) ─────────────────────────────────────────
+export const TEXT_ANIMATIONS = {
+  typewriter: "打字机",
+  pop: "弹出",
+  rise: "上浮",
+  bounce: "弹跳落下",
+  blurin: "模糊渐显",
+  charpop: "逐字弹出",
+  wave: "波浪（循环）",
+};
+
+/** How a text clip comes in; type "none" removes it. `duration` is the entrance (ignored for wave). */
+export async function setTextAnimation(api, { id, type, duration = 0.8 } = {}) {
+  if (type !== "none" && !TEXT_ANIMATIONS[type]) throw new Error(`文字动画只能是：${Object.keys(TEXT_ANIMATIONS).join(" / ")} / none`);
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    const targets = id ? [clipById(doc, id).el] : timedClips(root).filter((el) => kindOf(el) === "text");
+    if (!targets.length) throw new Error("时间轴上还没有文字");
+    for (const el of targets) {
+      if (kindOf(el) !== "text") throw new Error(`「${el.getAttribute("id")}」不是文字片段`);
+      if (type === "none") el.removeAttribute("data-fec-anim");
+      else el.setAttribute("data-fec-anim", `${type} ${round2(Math.min(3, Math.max(0.2, Number(duration) || 0.8)))}`);
+    }
+    ensureEffectsScript(doc);
+    return { clips: targets.map((el) => el.getAttribute("id")), type, label: TEXT_ANIMATIONS[type] ?? "无" };
+  });
+}
+
+const EFFECTS_SCRIPT = `
+(function () {
+  // FuturEvoCut effects and text animations.
+  var root = document.querySelector("[data-composition-id]");
+  var tl = root && window.__timelines && window.__timelines[root.getAttribute("data-composition-id")];
+  if (!tl || !window.gsap) return;
+  var num = function (el, a) { return parseFloat(el.getAttribute(a)) || 0; };
+  // The same "random" numbers on every load, so preview and export agree.
+  var rnd = function (i) { var x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x) - 0.5; };
+  var steps = function (s, d, every, fn) { var n = Math.min(400, Math.floor(d / every)); for (var i = 0; i < n; i++) fn(i, s + i * every); };
+  var FX = {
+    shake: function (el, s, d, k) {
+      steps(s, d, 0.05, function (i, t) { tl.set(root, { x: rnd(i) * 40 * k, y: rnd(i + 99) * 40 * k, scale: 1 + 0.06 * k }, t); });
+      tl.set(root, { x: 0, y: 0, scale: 1 }, s + d);
+    },
+    pulse: function (el, s, d, k) {
+      steps(s, d, 0.5, function (i, t) { tl.fromTo(root, { scale: 1 }, { scale: 1 + 0.08 * k, duration: 0.12, yoyo: true, repeat: 1, ease: "power2.out", immediateRender: false }, t); });
+      tl.set(root, { scale: 1 }, s + d);
+    },
+    zoomin: function (el, s, d, k) {
+      tl.fromTo(root, { scale: 1 }, { scale: 1 + 0.25 * k, duration: d, ease: "none", immediateRender: false }, s);
+      tl.set(root, { scale: 1 }, s + d);
+    },
+    glitch: function (el, s, d, k) {
+      steps(s, d, 0.8, function (i, t) {
+        for (var j = 0; j < 4; j++) {
+          var top = Math.abs(rnd(i * 7 + j)) * 160;
+          tl.set(root, { x: rnd(i * 5 + j) * 60 * k, filter: "hue-rotate(" + Math.round(rnd(i + j) * 180) + "deg) saturate(2)",
+            clipPath: "inset(" + top + "% 0 " + Math.max(0, 70 - top) + "% 0)" }, t + j * 0.04);
+        }
+        tl.set(root, { x: 0, filter: "none", clipPath: "none" }, t + 0.2);
+      });
+      tl.set(root, { x: 0, filter: "none", clipPath: "none" }, s + d);
+    },
+    flash: function (el, s, d, k) {
+      steps(s, d, 0.6, function (i, t) { tl.fromTo(el, { opacity: 0 }, { opacity: 0.9 * Math.min(1, k), duration: 0.08, yoyo: true, repeat: 1, immediateRender: false }, t); });
+    },
+    grain: function (el, s, d, k) {
+      tl.set(el, { opacity: Math.min(0.9, 0.4 * k) }, s);
+      var noise = el.querySelector(".fec-noise");
+      if (noise) steps(s, d, 1 / 24, function (i, t) { tl.set(noise, { x: Math.round(rnd(i) * 80), y: Math.round(rnd(i + 50) * 80) }, t); });
+    },
+    vignette: function (el, s, d, k) { tl.set(el, { opacity: Math.min(1, k) }, s); },
+    vhs: function (el, s, d, k) {
+      var band = el.querySelector(".fec-vhs-band");
+      if (band) tl.fromTo(band, { top: "-10%" }, { top: "105%", duration: Math.max(0.5, d), ease: "none", immediateRender: false }, s);
+      steps(s, d, 0.07, function (i, t) { tl.set(root, { x: rnd(i) * 6 * k }, t); });
+      tl.set(root, { x: 0 }, s + d);
+    },
+    letterbox: function (el, s, d, k) {
+      var bars = el.querySelectorAll(".fec-bar"), h = (12 * Math.min(1.5, k)) + "%";
+      var e = Math.min(0.6, d / 3);
+      tl.fromTo(bars, { height: "0%" }, { height: h, duration: e, ease: "power2.out", immediateRender: false }, s);
+      tl.to(bars, { height: "0%", duration: e, ease: "power2.in" }, s + d - e);
+    },
+    lightleak: function (el, s, d, k) {
+      tl.fromTo(el, { xPercent: -25, opacity: 0 }, { xPercent: 25, opacity: Math.min(1, 0.9 * k), duration: d / 2, ease: "sine.inOut", immediateRender: false }, s);
+      tl.to(el, { xPercent: 40, opacity: 0, duration: d / 2, ease: "sine.inOut" }, s + d / 2);
+    },
+    sparkle: function (el, s, d, k) {
+      el.querySelectorAll(".fec-star").forEach(function (star, i) {
+        steps(s + (i % 5) * 0.17, d - (i % 5) * 0.17, 0.9, function (j, t) {
+          tl.fromTo(star, { opacity: 0, scale: 0.3, rotation: 0 }, { opacity: Math.min(1, k), scale: 1.2, rotation: 45, duration: 0.3, yoyo: true, repeat: 1, ease: "sine.inOut", immediateRender: false }, t);
+        });
+      });
+    }
+  };
+  root.querySelectorAll("[data-fec-fx]").forEach(function (el) {
+    var f = FX[el.getAttribute("data-fec-fx")];
+    var d = num(el, "data-duration");
+    if (f && d > 0) f(el, num(el, "data-start"), d, parseFloat(el.getAttribute("data-fec-amount")) || 1);
+  });
+  // Text: split into letters where the animation needs them.
+  var letters = function (el) {
+    if (el.getAttribute("data-fec-split") !== "1") {
+      var text = el.textContent;
+      el.textContent = "";
+      Array.from(text).forEach(function (ch) {
+        var sp = document.createElement("span");
+        sp.className = "fec-ch";
+        sp.style.display = "inline-block";
+        sp.style.whiteSpace = "pre";
+        sp.textContent = ch;
+        el.appendChild(sp);
+      });
+      el.setAttribute("data-fec-split", "1");
+    }
+    return el.querySelectorAll(".fec-ch");
+  };
+  var ANIM = {
+    typewriter: function (el, s, d) { var ch = letters(el); tl.set(ch, { opacity: 0 }, 0); ch.forEach(function (c, i) { tl.set(c, { opacity: 1 }, s + (i * d) / ch.length); }); },
+    pop: function (el, s, d) { tl.fromTo(el, { scale: 0, opacity: 0 }, { scale: 1, opacity: 1, duration: d, ease: "back.out(2.4)", immediateRender: false }, s); },
+    rise: function (el, s, d) { tl.fromTo(el, { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: d, ease: "power3.out", immediateRender: false }, s); },
+    bounce: function (el, s, d) { tl.fromTo(el, { y: -400, opacity: 0 }, { y: 0, opacity: 1, duration: d * 1.4, ease: "bounce.out", immediateRender: false }, s); },
+    blurin: function (el, s, d) { tl.fromTo(el, { opacity: 0, filter: "blur(24px)" }, { opacity: 1, filter: "blur(0px)", duration: d, ease: "power2.out", immediateRender: false }, s); },
+    charpop: function (el, s, d) {
+      var ch = letters(el);
+      tl.set(ch, { scale: 0, opacity: 0 }, s);
+      tl.fromTo(ch, { scale: 0, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.3, ease: "back.out(3)", stagger: Math.max(0.02, (d - 0.3) / ch.length), immediateRender: false }, s);
+    },
+    wave: function (el, s, d, dur) {
+      var ch = letters(el);
+      var n = Math.max(1, Math.floor(dur / 0.4) - 1);
+      tl.fromTo(ch, { y: 0 }, { y: -24, duration: 0.35, ease: "sine.inOut", yoyo: true, repeat: n, stagger: 0.06, immediateRender: false }, s);
+    }
+  };
+  root.querySelectorAll("[data-fec-anim]").forEach(function (el) {
+    var v = (el.getAttribute("data-fec-anim") || "").split(" ");
+    var f = ANIM[v[0]];
+    var dur = num(el, "data-duration");
+    if (f && dur > 0) f(el, num(el, "data-start"), Math.min(parseFloat(v[1]) || 0.8, dur), dur);
+  });
+})();
+`;
+
+function ensureEffectsScript(doc) {
+  const old = doc.getElementById("fec-effects");
+  if (old) {
+    if (old.textContent !== EFFECTS_SCRIPT) old.textContent = EFFECTS_SCRIPT;
+    return;
+  }
+  const script = doc.createElement("script");
+  script.setAttribute("id", "fec-effects");
+  script.textContent = EFFECTS_SCRIPT;
+  doc.body.appendChild(script);
+}
+
 /** The music under the video, or null. */
 export async function getBackgroundMusic(api) {
   const { content } = await api.readText("index.html");
@@ -1584,4 +1981,19 @@ export async function getBackgroundMusic(api) {
     duck: el.getAttribute("data-fec-bgm") === "duck",
     clips: found.map((e) => e.getAttribute("id")),
   };
+}
+
+/** For the deck's swatches: each filter at full strength, with the colour matrices they use. */
+export function filterPreviews() {
+  let defs = "";
+  const items = Object.entries(FILTERS).map(([key, f]) => {
+    const parts = [];
+    if (f.matrix) {
+      defs += filterMarkup(`fecp-${key}`, f.matrix);
+      parts.push(`url(#fecp-${key})`);
+    }
+    for (const [fn, v] of f.css ?? []) parts.push(`${fn}(${v})`);
+    return { key, label: f.label, css: parts.join(" ") };
+  });
+  return { defs, items };
 }

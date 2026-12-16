@@ -13,8 +13,11 @@ import {
   emptyStarterProject,
   getCaptions,
   getProject,
+  addEffect,
   addTransitions,
   keepIntervals,
+  setFilter,
+  setTextAnimation,
   listCuts,
   setCutTransition,
   listSoundClips,
@@ -315,6 +318,59 @@ describe("project edits", () => {
     assert.ok(mixed.overlapped >= 1);
     await addTransitions(api, { type: "none" });
     assert.ok((await listCuts(api)).every((c) => c.type === "none"));
+  });
+
+  test("filters colour every shot, add up with adjustments, and come off", async () => {
+    const r = await setFilter(api, { filter: "film", intensity: 0.5, brightness: 20 });
+    assert.ok(r.clips.length >= 2);
+    let html = await hf.readIndex();
+    assert.match(html, /<svg[^>]* id="fec-filter-defs"/);
+    assert.match(html, /id="fec-film-50"/);
+    assert.match(html, /filter: url\(#fec-film-50\) contrast\(0\.98\) saturate\(0\.93\) brightness\(1\.1\)/);
+    // Changing one field keeps the rest.
+    const one = await setFilter(api, { id: r.clips[0], warmth: -40 });
+    assert.deepEqual(one.look, { filter: "film", intensity: 0.5, brightness: 20, warmth: -40 });
+    html = await hf.readIndex();
+    assert.match(html, /id="fec-temp-c40"/);
+    assert.equal(html.match(/id="fec-film-50"/g).length, 1, "each colour matrix once");
+    const p = await getProject(api);
+    assert.equal(p.clips.find((c) => c.id === r.clips[0]).filter.warmth, -40);
+    await setFilter(api, { filter: "none", brightness: 0, warmth: 0 });
+    html = await hf.readIndex();
+    assert.doesNotMatch(html, / data-fec-filter="/);
+    assert.doesNotMatch(html, /filter: url/);
+    await assert.rejects(setFilter(api, { filter: "sepia-x" }), /滤镜只能是/);
+  });
+
+  test("effects sit on their own track inside the video and move with pause cuts", async () => {
+    const length = (await getProject(api)).duration;
+    const fx = await addEffect(api, { type: "vhs", start: 1, duration: 2, amount: 0.8 });
+    assert.equal(fx.kind, "effect");
+    assert.deepEqual([fx.start, fx.duration, fx.effect, fx.amount], [1, 2, "vhs", 0.8]);
+    const whole = await addEffect(api, { type: "grain", whole: true });
+    assert.equal(whole.duration, length);
+    const late = await addEffect(api, { type: "shake", start: length + 50, duration: 5 });
+    assert.ok(late.start + late.duration <= length + 0.01, "never past the end of the video");
+    assert.equal((await getProject(api)).duration, length, "effects do not make the video longer");
+    const html = await hf.readIndex();
+    assert.equal(html.match(/id="fec-effects"/g).length, 1);
+    assert.match(html, /▶ PLAY/);
+    await assert.rejects(addEffect(api, { type: "fireworks" }), /特效只能是/);
+    for (const id of [fx.id, whole.id, late.id]) await removeClip(api, id);
+  });
+
+  test("text animations go on text only", async () => {
+    const t = await addText(api, { text: "逐字出现", start: 0, duration: 2 });
+    const r = await setTextAnimation(api, { id: t.id, type: "typewriter", duration: 1.2 });
+    assert.deepEqual(r.clips, [t.id]);
+    assert.equal((await getProject(api)).clips.find((c) => c.id === t.id).animation, "typewriter 1.2");
+    const all = await setTextAnimation(api, { type: "pop" });
+    assert.ok(all.clips.includes(t.id));
+    const video = (await getProject(api)).clips.find((c) => c.kind === "video");
+    await assert.rejects(setTextAnimation(api, { id: video.id, type: "pop" }), /不是文字片段/);
+    await setTextAnimation(api, { type: "none" });
+    assert.doesNotMatch(await hf.readIndex(), / data-fec-anim="/);
+    await removeClip(api, t.id);
   });
 
   test("background music fills the video, repeats, and dips under speech", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Lang } from "./i18n";
-import { IconCanvas, IconCaptions, IconExport, IconImport, IconMusic, IconText, IconTransition, IconTrim, LogoMark } from "./icons";
+import { IconCanvas, IconCaptions, IconExport, IconImport, IconMusic, IconSparkle, IconText, IconTransition, IconTrim, LogoMark } from "./icons";
 
 // FuturEvoCut's deck: brand, project readout, the CapCut-style quick actions (import media,
 // add text, captions, canvas size, export), status, mode and language. The buttons call
@@ -22,6 +22,11 @@ type ProjectInfo = {
 type SoundClip = { id: string; src: string; kind: string };
 type Choice = { key: string; label: string };
 type Look = { preset: string; position: string; size: string };
+type EffectsInfo = {
+  filters: { defs: string; items: { key: string; label: string; css: string }[] };
+  effects: Choice[];
+  textAnimations: Choice[];
+};
 type Cut = { from: string; to: string; at: number; type: string; label: string; duration: number | null };
 type Music = { src: string; volume: number; duck: boolean; clips: string[] };
 type CaptionLook = { count: number; look: Look | null; styles: Choice[]; positions: Choice[]; sizes: Choice[] };
@@ -66,7 +71,16 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [status, setStatus] = useState<{ text: string; tone: Tone }>({ text: "就绪", tone: "idle" });
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<"text" | "captions" | "pauses" | "music" | "transitions" | null>(null);
+  const [open, setOpen] = useState<"text" | "captions" | "pauses" | "music" | "transitions" | "effects" | null>(null);
+  const [fxInfo, setFxInfo] = useState<EffectsInfo | null>(null);
+  const [fxTab, setFxTab] = useState<"filter" | "effect" | "text">("filter");
+  const [filterKey, setFilterKey] = useState("none");
+  const [intensity, setIntensity] = useState(1);
+  const [adjust, setAdjust] = useState({ brightness: 0, contrast: 0, saturation: 0, warmth: 0 });
+  const [effectKey, setEffectKey] = useState("shake");
+  const [effectAmount, setEffectAmount] = useState(1);
+  const [effectLength, setEffectLength] = useState<number>(2);
+  const [textAnim, setTextAnim] = useState("typewriter");
   const [music, setMusic] = useState<Music | null>(null);
   const [transition, setTransition] = useState("dissolve");
   const [transitionLength, setTransitionLength] = useState(0.6);
@@ -243,6 +257,59 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
       await fecApi("music/remove", {});
       setMusic(null);
       return "已去掉背景音乐";
+    });
+  }
+
+  async function openEffects() {
+    if (open === "effects") return setOpen(null);
+    setOpen("effects");
+    if (!fxInfo) fecApi<EffectsInfo>("effects").then(setFxInfo, () => setFxInfo(null));
+  }
+
+  /** The clip picked in the editor, if any. */
+  async function selectedId(): Promise<string | undefined> {
+    if (!info) return undefined;
+    try {
+      const r = await fetch(`/api/projects/${encodeURIComponent(info.projectId)}/selection`).then((x) => x.json());
+      return r?.selection?.target?.id || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function applyFilter(onlySelected: boolean) {
+    await run("滤镜和调节", async () => {
+      const id = onlySelected ? await selectedId() : undefined;
+      if (onlySelected && !id) throw new Error("先在画面或时间轴上选中一个视频或图片");
+      const r = await fecApi<{ clips: string[]; label: string }>("filter", { id, filter: filterKey, intensity, ...adjust });
+      return `${r.label}：已应用到 ${r.clips.length} 个片段`;
+    });
+  }
+
+  async function applyEffect() {
+    await run("添加特效", async () => {
+      const whole = effectLength === 0;
+      const r = await fecApi<{ label: string; start: number; duration: number }>("effect", {
+        type: effectKey,
+        start: playhead(),
+        duration: effectLength || 2,
+        amount: effectAmount,
+        whole,
+      });
+      return `已添加「${r.label}」：${clock(r.start)} 起 ${r.duration} 秒（在特效轨上可拖动、裁剪）`;
+    });
+  }
+
+  async function applyTextAnim(scope: "selected" | "all" | "none") {
+    await run("文字动画", async () => {
+      const id = scope === "selected" ? await selectedId() : undefined;
+      if (scope === "selected" && !id) throw new Error("先在画面或时间轴上选中一段文字");
+      const r = await fecApi<{ clips: string[]; label: string }>("text-animation", {
+        id,
+        type: scope === "none" ? "none" : textAnim,
+        duration: 0.8,
+      });
+      return scope === "none" ? "已去掉文字动画" : `「${r.label}」已应用到 ${r.clips.length} 段文字`;
     });
   }
 
@@ -615,6 +682,151 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                 </div>
               ) : (
                 <p className="fec-note">视频或图片首尾相接的地方就是剪切点。先导入两段以上素材，或用分割把一段切开。</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="fec-pop-wrap">
+          <button className={`fec-tool${open === "effects" ? " is-on" : ""}`} disabled={disabled} onClick={openEffects}>
+            <IconSparkle />
+            {zh ? "特效" : "Effects"}
+          </button>
+          {open === "effects" && (
+            <div className="fec-pop fec-pop-fx">
+              {fxInfo && <svg className="fec-defs" aria-hidden="true" dangerouslySetInnerHTML={{ __html: fxInfo.filters.defs }} />}
+              <div className="fec-seg fec-fx-tabs">
+                {(
+                  [
+                    ["filter", "滤镜调节"],
+                    ["effect", "画面特效"],
+                    ["text", "文字动画"],
+                  ] as const
+                ).map(([k, l]) => (
+                  <button key={k} className={fxTab === k ? "is-on" : ""} onClick={() => setFxTab(k)}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+              {!fxInfo ? (
+                <p className="fec-note">载入中…</p>
+              ) : fxTab === "filter" ? (
+                <>
+                  <div className="fec-looks fec-filter-grid">
+                    {[{ key: "none", label: "原图", css: "" }, ...fxInfo.filters.items].map((f) => (
+                      <button key={f.key} className={`fec-look${filterKey === f.key ? " is-on" : ""}`} onClick={() => setFilterKey(f.key)}>
+                        <span className="fec-look-sample fec-photo" style={{ filter: f.css || undefined }} />
+                        <span className="fec-look-name">{f.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fec-sliders">
+                    {(
+                      [
+                        ["intensity", "滤镜强度"],
+                        ["brightness", "亮度"],
+                        ["contrast", "对比度"],
+                        ["saturation", "饱和度"],
+                        ["warmth", "色温"],
+                      ] as const
+                    ).map(([k, l]) => {
+                      const isI = k === "intensity";
+                      const v = isI ? Math.round(intensity * 100) : adjust[k];
+                      return (
+                        <label key={k} className="fec-slider" data-disabled={isI && filterKey === "none" ? "" : undefined}>
+                          <span>{l}</span>
+                          <input
+                            className="fec-range"
+                            type="range"
+                            min={isI ? 0 : -100}
+                            max={100}
+                            step={5}
+                            value={v}
+                            disabled={isI && filterKey === "none"}
+                            onChange={(e) => (isI ? setIntensity(Number(e.target.value) / 100) : setAdjust({ ...adjust, [k]: Number(e.target.value) }))}
+                            onDoubleClick={() => (isI ? setIntensity(1) : setAdjust({ ...adjust, [k]: 0 }))}
+                          />
+                          <em>{isI ? `${v}%` : v > 0 ? `+${v}` : v}</em>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="fec-pop-row">
+                    <button className="fec-btn fec-btn-primary" onClick={() => applyFilter(false)}>
+                      应用到全部画面
+                    </button>
+                    <button className="fec-btn" onClick={() => applyFilter(true)}>
+                      只用在选中的片段
+                    </button>
+                  </div>
+                </>
+              ) : fxTab === "effect" ? (
+                <>
+                  <div className="fec-looks fec-fx-grid">
+                    {fxInfo.effects.map((f) => (
+                      <button key={f.key} className={`fec-look fec-fx fec-fx-${f.key}${effectKey === f.key ? " is-on" : ""}`} onClick={() => setEffectKey(f.key)}>
+                        <span className="fec-look-sample fec-photo">
+                          <i />
+                        </span>
+                        <span className="fec-look-name">{f.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fec-look-row">
+                    <span>强度</span>
+                    <div className="fec-seg">
+                      {[
+                        [0.5, "轻"],
+                        [1, "中"],
+                        [1.6, "强"],
+                      ].map(([v, l]) => (
+                        <button key={l} className={effectAmount === v ? "is-on" : ""} onClick={() => setEffectAmount(v as number)}>
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+                    <span>时长</span>
+                    <div className="fec-seg">
+                      {[1, 2, 3, 0].map((v) => (
+                        <button key={v} className={effectLength === v ? "is-on" : ""} onClick={() => setEffectLength(v)}>
+                          {v ? `${v} 秒` : "全片"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="fec-note">特效放在单独的特效轨上，和普通片段一样可以拖动、裁剪、删除。</p>
+                  <button className="fec-btn fec-btn-primary fec-btn-block" onClick={applyEffect}>
+                    {effectLength === 0 ? "加到整个视频" : "在播放头处添加"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="fec-looks fec-anim-grid">
+                    {fxInfo.textAnimations.map((a) => (
+                      <button key={a.key} className={`fec-look fec-ta fec-ta-${a.key}${textAnim === a.key ? " is-on" : ""}`} onClick={() => setTextAnim(a.key)}>
+                        <span className="fec-look-sample">
+                          {Array.from("标题").map((c, i) => (
+                            <b key={i} style={{ animationDelay: `${i * 0.12}s` }}>
+                              {c}
+                            </b>
+                          ))}
+                        </span>
+                        <span className="fec-look-name">{a.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fec-pop-row">
+                    <button className="fec-btn fec-btn-primary" onClick={() => applyTextAnim("selected")}>
+                      用在选中的文字
+                    </button>
+                    <button className="fec-btn" onClick={() => applyTextAnim("all")}>
+                      全部文字
+                    </button>
+                    <button className="fec-btn fec-btn-danger" onClick={() => applyTextAnim("none")}>
+                      去掉
+                    </button>
+                  </div>
+                </>
               )}
             </div>
           )}

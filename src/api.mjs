@@ -22,6 +22,12 @@ import {
   TEXT_STYLES,
   TRANSITIONS,
   addTransitions,
+  addEffect,
+  setFilter,
+  setTextAnimation,
+  filterPreviews,
+  EFFECTS,
+  TEXT_ANIMATIONS,
   listCuts,
   setCutTransition,
   getBackgroundMusic,
@@ -116,6 +122,24 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
       }
       case "POST /fec-api/music/remove":
         return send(res, 200, await personEdit("去掉背景音乐", () => removeBackgroundMusic(api)));
+      case "GET /fec-api/effects":
+        return send(res, 200, {
+          filters: filterPreviews(),
+          effects: Object.entries(EFFECTS).map(([key, e]) => ({ key, label: e.label })),
+          textAnimations: Object.entries(TEXT_ANIMATIONS).map(([key, label]) => ({ key, label })),
+        });
+      case "POST /fec-api/filter": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit("滤镜和调节", () => setFilter(api, { ...body, id: body.id || undefined })));
+      }
+      case "POST /fec-api/effect": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit("添加特效", () => addEffect(api, body)));
+      }
+      case "POST /fec-api/text-animation": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit("文字动画", () => setTextAnimation(api, { ...body, id: body.id || undefined })));
+      }
       case "GET /fec-api/cuts":
         return send(res, 200, { cuts: await listCuts(api) });
       case "POST /fec-api/cut-transition": {

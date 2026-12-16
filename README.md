@@ -34,6 +34,9 @@ The quick bar above the editor is simple mode:
 - **Cut pauses** (CapCut's 智能剪口播): finds the speech on your computer and cuts the pauses between, in one click; text and captions follow their words and later clips close up
 - **Background music**: pick a song and it fills the video (repeating if short), fades in and out, and dips whenever someone speaks
 - **Transitions**: dissolve, push, wipe, zoom, circle, spin, blur, glitch, flash, dip to black. The two shots really overlap (using spare footage, so the shot after the cut keeps its timing and sound, and the sound crossfades); on every cut, mixed, or per cut; hover a swatch to see it play
+- **Filters and adjustments**: vivid, film, B&W, retro, warm, cool, Japanese, cyber, teal-orange, faded, with strength; brightness, contrast, saturation, warmth; for every shot or the selected one
+- **Picture effects**: shake, pulse, push-in, glitch, flash, film grain, vignette, VHS, letterbox, light leak, sparkles, on their own effects track (move and trim them like clips)
+- **Text animations**: typewriter, pop, rise, bounce, blur in, letter by letter, wave
 - **Text looks**: big title, variety-show outline, banner, corner label, subtitle
 - **Captions**: recognises Chinese speech on your computer and puts the captions on their own track, in 5 looks (classic, variety-show yellow, boxed, bouncy pop, soft) with position and size
 - **Canvas**: vertical 9:16 (Douyin, WeChat Channels, Kuaishou, Shorts, Reels), Xiaohongshu 3:4, square 1:1, horizontal 16:9 (Bilibili, YouTube)
@@ -89,6 +92,9 @@ Then just ask, e.g. "cut the video at 5 s, put a title over the second half, mak
 | `set_background_music` · `remove_background_music` | Music that dips under speech |
 | `add_transitions` · `set_cut_transition` | Transitions at every cut (or mixed), or at one cut |
 | `set_transition` | How one clip (e.g. a title) comes in or goes out |
+| `set_filter` | Filters and brightness / contrast / saturation / warmth |
+| `add_effect` | Picture effects (shake, grain, VHS…) |
+| `set_text_animation` | Text entrance animations |
 | `remove_pauses` | Cut the pauses between speech |
 | `set_caption_style` | Caption look, position and size |
 | `undo` | Undo the agent's own last edit |
