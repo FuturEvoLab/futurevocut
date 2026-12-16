@@ -1,12 +1,13 @@
-// FuturEvoCut's project edits: canvas size, adding media and text, Chinese captions.
+// FuturEvoCut's project edits: canvas size, media, text, clips, Chinese captions.
 //
 // Every edit goes through HyperFrames' own file API (read with a version, write back
 // with If-Match), so an edit never overwrites a change the person made in the editor
-// in the meantime, and the editor sees the new file and refreshes. The same functions
-// will back the MCP server in Phase 2.
+// in the meantime, and the editor sees the new file and refreshes. The quick bar and
+// the MCP server both use these functions.
 
 import { execFile } from "node:child_process";
-import { resolve, relative, sep } from "node:path";
+import { copyFile, mkdir, stat } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, resolve, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { parseSourceDocument, serializeSourceDocument } from "@hyperframes/studio-server";
 import { Converter } from "opencc-js/t2cn";
@@ -91,7 +92,85 @@ export function createProjectApi({ upstreamPort, projectId, projectDir }) {
     return abs;
   }
 
-  return { readText, writeText, editIndex, inside, projectDir };
+  /**
+   * Run `work` as one entry in the editor's history, credited to `who`
+   * ({ kind: "agent", name } for an AI agent, null for the person), so it can be undone there.
+   */
+  async function asHistoryEntry(who, label, work) {
+    let windowId = null;
+    try {
+      const res = await fetch(`${base}/history/window`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ ...(who ? { who } : {}), label }),
+      });
+      if (res.ok) windowId = (await res.json()).windowId ?? null;
+    } catch {}
+    try {
+      return await work();
+    } finally {
+      if (windowId) {
+        await fetch(`${base}/history/window/${windowId}/close`, {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: "{}",
+        }).catch(() => {});
+      }
+    }
+  }
+
+  async function getJson(path, init = {}) {
+    const res = await fetch(`${base}${path}`, {
+      ...init,
+      headers: { ...headers, ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? `请求失败（${res.status}）`);
+    return body;
+  }
+
+  /** One frame of the video as JPEG bytes. */
+  async function frame(t, { width, height }) {
+    const url = `${base}/thumbnail/index.html?t=${encodeURIComponent(t)}&format=jpeg&w=${width}&h=${height}&output=source`;
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`截取画面失败（${res.status}）`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  /** Start an export; resolves when it finishes. */
+  async function render({ quality = "standard", format = "mp4" } = {}, onProgress = () => {}) {
+    const { jobId } = await getJson("/render", { method: "POST", body: JSON.stringify({ quality, format }) });
+    const progressUrl = `http://127.0.0.1:${upstreamPort}/api/render/${encodeURIComponent(jobId)}/progress`;
+    for (;;) {
+      const res = await fetch(progressUrl, { headers, signal: AbortSignal.timeout(60_000) }).catch(() => null);
+      const text = res ? await res.text().catch(() => "") : "";
+      const last = text.trim().split("\n").filter((l) => l.startsWith("data:")).pop();
+      const state = last ? JSON.parse(last.slice(5)) : null;
+      if (state) onProgress(state);
+      if (state && state.status !== "rendering") {
+        if (state.status !== "complete") throw new Error(state.error ?? `导出${state.status === "cancelled" ? "已取消" : "失败"}`);
+        const { renders } = await getJson("/renders");
+        const done = renders.find((r) => r.id === jobId);
+        return { jobId, file: done ? join(projectDir, "renders", done.filename) : null, size: done?.size ?? null };
+      }
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+
+  return {
+    readText,
+    writeText,
+    editIndex,
+    inside,
+    projectDir,
+    projectId,
+    asHistoryEntry,
+    frame,
+    render,
+    selection: () => getJson("/selection"),
+    history: () => getJson("/history"),
+    undo: (entryId, who) => getJson("/history/undo", { method: "POST", body: JSON.stringify({ entryId, ...(who ? { who } : {}) }) }),
+  };
 }
 
 // ── Document helpers ─────────────────────────────────────────────────────────
@@ -314,6 +393,194 @@ export async function addText(api, { text = "双击编辑文字", start = 0, dur
   });
 }
 
+// ── Clips ────────────────────────────────────────────────────────────────────
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
+function kindOf(el) {
+  const tag = el.tagName.toLowerCase();
+  if (tag === "video" || tag === "audio") return tag;
+  if (tag === "img") return "image";
+  if (el.getAttribute("data-track-kind") === "captions") return "captions";
+  if (el.hasAttribute("data-composition-src")) return "composition";
+  return el.textContent.trim() ? "text" : "element";
+}
+
+function describeClip(el) {
+  const kind = kindOf(el);
+  const start = num(el.getAttribute("data-start"));
+  const duration = num(el.getAttribute("data-duration"), 0) || null;
+  const clip = {
+    id: el.getAttribute("id"),
+    kind,
+    track: Number.parseInt(el.getAttribute("data-track-index") ?? "0", 10) || 0,
+    start,
+    duration,
+    end: duration === null ? null : round2(start + duration),
+  };
+  if (el.getAttribute("src")) clip.src = el.getAttribute("src");
+  if (kind === "video" || kind === "audio") {
+    clip.mediaStart = num(el.getAttribute("data-media-start"));
+    clip.volume = num(el.getAttribute("data-volume"), 1);
+    clip.muted = el.hasAttribute("muted") || (kind === "video" && el.getAttribute("data-has-audio") !== "true");
+    const rate = num(el.getAttribute("data-playback-rate"), 1);
+    if (rate !== 1) clip.speed = rate;
+  }
+  if (kind === "text") clip.text = el.textContent.trim().slice(0, 300);
+  if (kind === "composition" || kind === "captions") clip.source = el.getAttribute("data-composition-src");
+  const style = el.getAttribute("style");
+  if (style && (kind === "text" || kind === "image" || kind === "video")) clip.style = style;
+  return clip;
+}
+
+/** Everything an editor needs to know: canvas, length and every clip, in time order. */
+export async function getProject(api) {
+  const { content } = await api.readText("index.html");
+  const root = rootOf(parseSourceDocument(content).document);
+  const clips = timedClips(root)
+    .filter((el) => el.getAttribute("id"))
+    .map(describeClip)
+    .sort((a, b) => a.start - b.start || a.track - b.track);
+  return { ...canvasSize(root), duration: num(root.getAttribute("data-duration")), clips };
+}
+
+function clipById(doc, id) {
+  const root = rootOf(doc);
+  const el = doc.getElementById(String(id ?? ""));
+  if (!el || el.parentElement !== root || !el.hasAttribute("data-start")) {
+    throw new Error(`时间轴上没有 id 为「${id}」的片段，先用 get_project 查看片段 id`);
+  }
+  return { root, el };
+}
+
+/** Merge CSS declarations into an inline style; a null or empty value removes one. */
+function patchStyle(styleText, patch) {
+  const decls = new Map();
+  for (const part of String(styleText ?? "").split(";")) {
+    const i = part.indexOf(":");
+    if (i > 0) decls.set(part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim());
+  }
+  for (const [key, value] of Object.entries(patch)) {
+    const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`).trim().toLowerCase();
+    if (!/^-?[a-z][a-z0-9-]*$/.test(name)) throw new Error(`样式名不对：${key}`);
+    const v = value === null || value === undefined ? "" : String(value).trim();
+    if (/[;{}<>]/.test(v)) throw new Error(`样式值不能包含 ; { } < >：${key}`);
+    if (v) decls.set(name, v);
+    else decls.delete(name);
+  }
+  return [...decls].map(([k, v]) => `${k}: ${v}`).join("; ");
+}
+
+/**
+ * Change a clip: move it (start, track), trim it (duration, mediaStart), its text,
+ * volume, mute, speed, or CSS style.
+ */
+export async function updateClip(api, id, changes = {}) {
+  return api.editIndex((doc) => {
+    const { root, el } = clipById(doc, id);
+    const kind = kindOf(el);
+    const set = (name, value) => el.setAttribute(name, String(value));
+    if (changes.start !== undefined) set("data-start", round2(Math.max(0, Number(changes.start))));
+    if (changes.duration !== undefined) {
+      const d = Number(changes.duration);
+      if (!(d > 0)) throw new Error("时长必须大于 0");
+      set("data-duration", round2(d));
+    }
+    if (changes.track !== undefined) set("data-track-index", Math.max(0, Math.round(Number(changes.track))));
+    if (changes.mediaStart !== undefined) {
+      if (kind !== "video" && kind !== "audio") throw new Error("只有视频和音频能设置素材起点");
+      set("data-media-start", round2(Math.max(0, Number(changes.mediaStart))));
+    }
+    if (changes.volume !== undefined) {
+      if (kind !== "video" && kind !== "audio") throw new Error("只有视频和音频有音量");
+      set("data-volume", Math.min(2, Math.max(0, Number(changes.volume))));
+    }
+    if (changes.muted !== undefined) {
+      if (kind !== "video" && kind !== "audio") throw new Error("只有视频和音频能静音");
+      if (changes.muted) el.setAttribute("muted", "");
+      else el.removeAttribute("muted");
+    }
+    if (changes.speed !== undefined) {
+      if (kind !== "video" && kind !== "audio") throw new Error("只有视频和音频能变速");
+      const rate = Number(changes.speed);
+      if (!(rate >= 0.25 && rate <= 4)) throw new Error("速度要在 0.25 到 4 之间");
+      if (rate === 1) el.removeAttribute("data-playback-rate");
+      else set("data-playback-rate", rate);
+    }
+    if (changes.text !== undefined) {
+      if (kind !== "text") throw new Error("只有文字片段能改文字");
+      el.textContent = String(changes.text);
+    }
+    if (changes.style !== undefined) {
+      if (typeof changes.style !== "object" || changes.style === null) throw new Error("style 要是一个 CSS 属性对象");
+      el.setAttribute("style", patchStyle(el.getAttribute("style"), changes.style));
+    }
+    ensureRootCovers(root, 0);
+    return describeClip(el);
+  });
+}
+
+export async function removeClip(api, id) {
+  return api.editIndex((doc) => {
+    const { root, el } = clipById(doc, id);
+    const removed = describeClip(el);
+    el.remove();
+    ensureRootCovers(root, 0);
+    return { removed };
+  });
+}
+
+/** Cut a clip in two at timeline time `at`; the second half gets a new id. */
+export async function splitClip(api, id, at) {
+  return api.editIndex((doc) => {
+    const { root, el } = clipById(doc, id);
+    const kind = kindOf(el);
+    if (kind === "captions" || kind === "composition") throw new Error("字幕和子合成不能分割");
+    const start = num(el.getAttribute("data-start"));
+    const duration = num(el.getAttribute("data-duration"), 0);
+    const cut = round2(Number(at));
+    if (!(cut > start + 0.04 && cut < start + duration - 0.04)) {
+      throw new Error(`分割点要在片段内部（${start} 到 ${round2(start + duration)} 秒之间）`);
+    }
+    const second = el.cloneNode(true);
+    const prefix = String(el.getAttribute("id")).replace(/-\d+$/, "") || kind;
+    second.setAttribute("id", uniqueId(doc, prefix));
+    el.setAttribute("data-duration", String(round2(cut - start)));
+    second.setAttribute("data-start", String(cut));
+    second.setAttribute("data-duration", String(round2(start + duration - cut)));
+    if (kind === "video" || kind === "audio") {
+      const rate = num(el.getAttribute("data-playback-rate"), 1);
+      const mediaStart = num(el.getAttribute("data-media-start"));
+      second.setAttribute("data-media-start", String(round2(mediaStart + (cut - start) * rate)));
+    }
+    el.after(second);
+    ensureRootCovers(root, 0);
+    return { first: describeClip(el), second: describeClip(second) };
+  });
+}
+
+/**
+ * A file for the timeline: a path inside the project is used as it is; a file
+ * elsewhere on this computer is copied into the project's assets folder first.
+ */
+export async function bringIntoProject(api, path) {
+  const abs = isAbsolute(path) ? resolve(path) : resolve(api.projectDir, path);
+  const info = await stat(abs).catch(() => null);
+  if (!info?.isFile()) throw new Error(`找不到文件：${path}`);
+  if (abs.startsWith(api.projectDir + sep)) return relative(api.projectDir, abs).split(sep).join("/");
+  await mkdir(join(api.projectDir, "assets"), { recursive: true });
+  const ext = extname(abs);
+  const stem = basename(abs, ext).replace(/[^\p{L}\p{N}._-]+/gu, "-") || "media";
+  for (let i = 0; ; i++) {
+    const name = `${stem}${i ? `-${i}` : ""}${ext}`;
+    const target = join(api.projectDir, "assets", name);
+    if (await stat(target).catch(() => null)) continue;
+    await copyFile(abs, target);
+    return `assets/${name}`;
+  }
+}
+
 /** Clips that carry sound: the candidates for captions. */
 export async function listSoundClips(api) {
   const { content } = await api.readText("index.html");
@@ -328,6 +595,7 @@ export async function listSoundClips(api) {
       start: num(el.getAttribute("data-start")),
       mediaStart: num(el.getAttribute("data-media-start")),
       duration: num(el.getAttribute("data-duration"), 0) || null,
+      speed: num(el.getAttribute("data-playback-rate"), 1),
     }));
 }
 
@@ -412,31 +680,55 @@ function captionsHtml({ phrases, width, height, duration }) {
 }
 
 /**
- * Recognise one clip's Chinese speech on this computer and put the captions on
- * their own captions track. `onProgress` receives short Chinese status lines.
+ * Recognise Chinese speech on this computer and put the captions on their own
+ * captions track. Without `clipId`, every clip with sound is captioned (a file cut
+ * into several clips is recognised once). `onProgress` receives short status lines.
  */
-export async function makeChineseCaptions(api, { clipId, engine = "whisper" }, onProgress = () => {}) {
-  const clips = await listSoundClips(api);
-  const clip = clipId ? clips.find((c) => c.id === clipId) : clips[0];
-  if (!clip) throw new Error("时间轴上还没有带声音的视频或音频，先导入素材");
+export async function makeChineseCaptions(api, { clipId, engine = "whisper" }, onProgress = () => {}, commit = (writes) => writes()) {
+  const all = await listSoundClips(api);
+  const targets = clipId ? all.filter((c) => c.id === clipId) : all;
+  if (clipId && targets.length === 0) throw new Error(`没有 id 为「${clipId}」的带声音片段`);
+  if (targets.length === 0) throw new Error("时间轴上还没有带声音的视频或音频，先导入素材");
 
-  const words = await transcribe(api.inside(clip.src), { engine, language: "zh" }, onProgress);
-
-  // Transcript times are in the media file's clock; move them onto the timeline.
-  const shift = clip.start - clip.mediaStart;
-  const phrases = phrasesFromTranscript(words)
-    .map((p) => ({ ...p, start: Math.round((p.start + shift) * 100) / 100, end: Math.round((p.end + shift) * 100) / 100 }))
-    .filter((p) => p.end > clip.start && (clip.duration === null || p.start < clip.start + clip.duration));
+  const sources = [...new Set(targets.map((c) => c.src))];
+  const phrases = [];
+  for (const [i, src] of sources.entries()) {
+    const note = sources.length > 1 ? `（${i + 1}/${sources.length}）` : "";
+    const words = await transcribe(api.inside(src), { engine, language: "zh" }, (m) => onProgress(m + note));
+    const inFile = phrasesFromTranscript(words);
+    // Transcript times are in the media file's clock; move each clip's part onto the timeline.
+    for (const clip of targets.filter((c) => c.src === src)) {
+      const rate = clip.speed || 1;
+      const from = clip.mediaStart;
+      const to = clip.duration === null ? Infinity : from + clip.duration * rate;
+      for (const p of inFile) {
+        const mid = (p.start + p.end) / 2;
+        if (mid < from || mid >= to) continue;
+        const start = clip.start + (Math.max(p.start, from) - from) / rate;
+        const end = clip.start + (Math.min(p.end, to) - from) / rate;
+        phrases.push({ text: p.text, start: round2(start), end: round2(end) });
+      }
+    }
+  }
+  phrases.sort((a, b) => a.start - b.start);
   if (phrases.length === 0) throw new Error("没有识别出中文语音");
 
   onProgress(`生成 ${phrases.length} 条字幕…`);
   const { content: indexHtml } = await api.readText("index.html");
-  const { width, height } = canvasSize(rootOf(parseSourceDocument(indexHtml).document));
-  // Captions end with the clip they caption, so they never stretch the video.
+  const root = rootOf(parseSourceDocument(indexHtml).document);
+  const { width, height } = canvasSize(root);
+  // Captions end with the video, so they never stretch it.
   const lastEnd = Math.max(...phrases.map((p) => p.end)) + 0.25;
-  const clipEnd = clip.duration === null ? lastEnd : clip.start + clip.duration;
-  const duration = Math.round(Math.min(lastEnd, clipEnd) * 100) / 100;
+  const videoEnd = num(root.getAttribute("data-duration"), lastEnd) || lastEnd;
+  const duration = round2(Math.min(lastEnd, videoEnd));
 
+  // Recognition can take minutes; only the writes below count as the edit (`commit`
+  // makes them one history entry), so the person's own edits meanwhile stay theirs.
+  const clipIds = targets.map((c) => c.id);
+  return commit(() => writeCaptions(api, { phrases, width, height, duration, clipIds }));
+}
+
+async function writeCaptions(api, { phrases, width, height, duration, clipIds }) {
   let existing = null;
   try {
     existing = await api.readText("compositions/captions.html");
@@ -467,5 +759,50 @@ export async function makeChineseCaptions(api, { clipId, engine = "whisper" }, o
     host.setAttribute("style", `position: absolute; inset: 0; z-index: ${timedClips(root).length + 10}`);
     ensureRootCovers(root, duration);
   });
-  return { count: phrases.length, clip: clip.id };
+  return { count: phrases.length, clips: clipIds };
+}
+
+// ── Editing captions ─────────────────────────────────────────────────────────
+const CAPTIONS_FILE = "compositions/captions.html";
+
+/** The caption phrases on the timeline: [{ index, text, start, end }]. */
+export async function getCaptions(api) {
+  let file;
+  try {
+    file = await api.readText(CAPTIONS_FILE);
+  } catch {
+    return { phrases: [] };
+  }
+  const m = /var PHRASES = (\[[\s\S]*?\]);\n/.exec(file.content ?? "");
+  if (!m) return { phrases: [] };
+  const phrases = JSON.parse(m[1]).map((p, index) => ({ index, ...p }));
+  return { phrases };
+}
+
+/**
+ * Replace the caption phrases, e.g. to fix a misheard word or retime a line.
+ * Each phrase is { text, start, end } in seconds on the timeline.
+ */
+export async function setCaptions(api, phrases) {
+  if (!Array.isArray(phrases)) throw new Error("phrases 要是数组");
+  const clean = phrases
+    .map((p) => ({ text: String(p.text ?? "").trim(), start: round2(Number(p.start)), end: round2(Number(p.end)) }))
+    .filter((p) => p.text);
+  for (const p of clean) {
+    if (!(p.start >= 0 && p.end > p.start)) throw new Error(`字幕「${p.text}」的时间不对：start 要 ≥ 0，end 要大于 start`);
+  }
+  clean.sort((a, b) => a.start - b.start);
+  const existing = await api.readText(CAPTIONS_FILE).catch(() => null);
+  if (!existing?.content) throw new Error("还没有字幕，先用 make_captions 生成");
+  const { content } = await api.readText("index.html");
+  const root = rootOf(parseSourceDocument(content).document);
+  const { width, height } = canvasSize(root);
+  const last = clean.length ? Math.max(...clean.map((p) => p.end)) + 0.25 : 0.5;
+  const duration = round2(Math.min(last, num(root.getAttribute("data-duration"), last)) || last);
+  await api.writeText(CAPTIONS_FILE, captionsHtml({ phrases: clean, width, height, duration }), existing.version);
+  await api.editIndex((doc) => {
+    const host = doc.getElementById("captions");
+    if (host) host.setAttribute("data-duration", String(duration));
+  });
+  return { count: clean.length };
 }

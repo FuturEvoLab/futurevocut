@@ -10,7 +10,7 @@
 </p>
 
 > [!IMPORTANT]
-> **FuturEvoCut 还在早期开发阶段（pre-alpha）。** 已经可以：导入素材、加文字、本机识别中文语音生成字幕、切换抖音 / 小红书 / B 站画布尺寸、导出 MP4，全程离线。下一步是 MCP 服务，让 AI 助手也能剪同一个工程。点 Star 或 Watch 关注进展。
+> **FuturEvoCut 还在早期开发阶段（pre-alpha）。** 已经可以：导入素材、加文字、本机识别中文语音生成字幕、切换抖音 / 小红书 / B 站画布尺寸、导出 MP4，全程离线；Claude Code、Codex、Cursor 等 AI 助手可以通过 MCP 和你一起剪同一个工程。点 Star 或 Watch 关注进展。
 
 <p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut 中文界面：竖屏工程里有视频、文字和自动生成的中文字幕" width="860"></p>
 
@@ -46,6 +46,47 @@ npm start -- my-video
 | Whisper small（默认） | 约 360 MB | 较好，偶有同音字错误 | MIT，可放心商用 |
 | SenseVoice small | 约 230 MB | 更准、快约 10 倍、自带标点 | FunASR 模型许可：可以商用，但须注明来源并保留模型名 |
 
+## 让 AI 助手一起剪（MCP）
+
+编辑器开着的时候，Claude Code、Codex、Cursor 等 AI 助手可以通过 MCP 直接剪你眼前这个工程。改动会实时出现在编辑器里，顶栏状态灯会显示「Claude Code 正在……」。AI 的每一步都会记进编辑器的历史，标明是哪个助手做的，你随时可以撤销或接手。
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http futurevocut http://localhost:4646/mcp
+```
+
+**Codex**（`~/.codex/config.toml`）
+
+```toml
+[mcp_servers.futurevocut]
+url = "http://localhost:4646/mcp"
+```
+
+**Cursor**（`~/.cursor/mcp.json`）
+
+```json
+{ "mcpServers": { "futurevocut": { "url": "http://localhost:4646/mcp" } } }
+```
+
+只支持命令方式的助手，可以用 `node <futurevocut 目录>/bin/futurevocut.mjs mcp` 作为命令，它会转接到正在运行的编辑器。
+
+然后直接跟 AI 说，比如：「把视频在 5 秒处剪开，后半段加一句『人和 AI 一起剪』，生成字幕，把识别错的字改掉，截一帧给我看看」。
+
+| 工具 | 作用 |
+|---|---|
+| `get_project` | 读取画布、时长和每个片段 |
+| `get_selection` | 你在编辑器里选中的元素 |
+| `view_frame` | 截取某一时刻的画面，AI 能看到效果 |
+| `add_media` · `add_text` | 加视频、图片、音频、文字 |
+| `update_clip` · `split_clip` · `delete_clip` | 移动、裁剪、变速、音量、改文字和样式、分割、删除 |
+| `set_canvas` | 切换抖音 / 小红书 / B 站等画布尺寸 |
+| `make_captions` · `get_captions` · `set_captions` | 本机生成中文字幕、读取、修改错字和时间 |
+| `undo` | 撤销 AI 自己的上一步 |
+| `export_video` | 导出 MP4 |
+
+MCP 只接受本机连接，网页无法调用。
+
 ## 为什么做这个
 
 - **像剪映一样简单，而且不收费。** 打开、拖进素材、剪、加字幕和文字、导出。默认竖屏 9:16。
@@ -60,7 +101,7 @@ npm start -- my-video
 | 开源 | ✅ Apache-2.0 | ❌ | ✅ MIT | ✅ Apache-2.0（桌面应用不开源） |
 | 免费、不用注册 | ✅ | 部分功能要会员 | ✅ | 本地命令行可以；应用和云端要 HeyGen 账号 |
 | 剪映式简易模式 | ✅ 目标 | ✅ | ✅ | 偏专业 |
-| AI 能直接改时间轴（MCP） | ✅ 本地、免费 | ❌ | 计划中（正在重写） | ✅ 浏览器内 WebMCP；托管 MCP 扣积分 |
+| AI 能直接改时间轴（MCP） | ✅ 本地、免费，已可用 | ❌ | 计划中（正在重写） | ✅ 浏览器内 WebMCP；托管 MCP 扣积分 |
 | 中文字幕和界面 | ✅ 目标 | ✅ | ❌ | ❌ |
 | 完全离线可用 | ✅ 目标 | ❌ | ✅ | ✅（本地命令行） |
 
@@ -70,7 +111,8 @@ npm start -- my-video
 
 - [x] **阶段 0**：FuturEvoCut 外壳里跑起 HyperFrames Studio；一条命令启动；默认 9:16；第一版中文界面；关闭使用统计
 - [x] **阶段 1**：简易模式（素材 · 文字 · 音频 · 字幕 · 导出）、更完整的中文界面、平台画布预设、本机中文语音转字幕、完全离线预览
-- [ ] **阶段 2**：本地 MCP 服务，人和 AI 改同一个工程；导入剪映 / CapCut 草稿
+- [x] **阶段 2a**：本地 MCP 服务，人和 AI 改同一个工程，AI 的每一步都能在历史里撤销
+- [ ] **阶段 2b**：导入剪映 / CapCut 草稿
 - [ ] **阶段 3**：模板库、各平台发布素材包、向 HyperFrames 官方贡献代码
 
 ## 隐私

@@ -18,7 +18,8 @@ type ProjectInfo = {
 };
 type SoundClip = { id: string; src: string; kind: string };
 type Job = { id: string; status: "running" | "done" | "failed"; message: string; error: string | null };
-type Tone = "idle" | "busy" | "ok" | "error";
+type Tone = "idle" | "busy" | "ok" | "error" | "agent";
+type Activity = { who?: string; label?: string; state: string; message?: string };
 
 async function fecApi<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/fec-api/${path}`, {
@@ -69,6 +70,44 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
     fecApi<ProjectInfo>("project").then(setInfo, (e) => say(String((e as Error).message), "error"));
   useEffect(() => {
     refresh();
+  }, []);
+
+  // What AI agents are doing to the project, streamed from the server.
+  useEffect(() => {
+    const stop = new AbortController();
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    (async () => {
+      for (let attempt = 0; !stop.signal.aborted; attempt++) {
+        try {
+          const res = await fetch("/fec-api/events", { headers: { "X-FEC": "1" }, signal: stop.signal });
+          const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+          let buffer = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += value;
+            let nl;
+            while ((nl = buffer.indexOf("\n")) >= 0) {
+              const line = buffer.slice(0, nl).trim();
+              buffer = buffer.slice(nl + 1);
+              if (!line) continue;
+              const e = JSON.parse(line) as Activity;
+              if (!e.who || e.who === "person") continue;
+              if (e.state === "start") setStatus({ text: `${e.who} 正在${e.label}${e.message ? ` · ${e.message}` : ""}`, tone: "agent" });
+              else if (e.state === "done") setStatus({ text: `${e.who} 完成：${e.label}`, tone: "ok" });
+              else if (e.state === "error") setStatus({ text: `${e.who} ${e.label}失败：${e.message ?? ""}`, tone: "error" });
+              clearTimeout(refreshTimer);
+              refreshTimer = setTimeout(refresh, 300);
+            }
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, Math.min(10_000, 1000 * (attempt + 1))));
+      }
+    })();
+    return () => {
+      stop.abort();
+      clearTimeout(refreshTimer);
+    };
   }, []);
 
   // Close the popovers on an outside click or Escape.
@@ -144,7 +183,7 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
     try {
       const { clips: list } = await fecApi<{ clips: SoundClip[] }>("sound-clips");
       setClips(list);
-      setClipId((cur) => (list.some((c) => c.id === cur) ? cur : list[0]?.id ?? ""));
+      setClipId((cur) => (list.some((c) => c.id === cur) ? cur : ""));
     } catch (e) {
       say(String((e as Error).message), "error");
     }
@@ -154,7 +193,7 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
     setOpen(null);
     localStorage.setItem(ENGINE_KEY, engine);
     await run("生成字幕", async () => {
-      let job = await fecApi<Job>("captions", { clipId, engine });
+      let job = await fecApi<Job>("captions", { clipId: clipId || undefined, engine });
       while (job.status === "running") {
         say(job.message);
         await new Promise((r) => setTimeout(r, 1000));
@@ -263,9 +302,10 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                   <label className="fec-field">
                     <span>识别哪段声音</span>
                     <select className="fec-input" value={clipId} onChange={(e) => setClipId(e.target.value)}>
+                      <option value="">全部有声音的片段（{clips.length} 段）</option>
                       {clips.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.src.split("/").pop()}
+                          {c.id} · {c.src.split("/").pop()}
                         </option>
                       ))}
                     </select>

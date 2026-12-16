@@ -124,7 +124,7 @@ function downstreamHeaders(headers, upstream, publicHost) {
   return out;
 }
 
-export function startFrontServer({ webDir, upstreamPort, port, host = "127.0.0.1", handleOwnApi }) {
+export function startFrontServer({ webDir, upstreamPort, port, host = "127.0.0.1", handleOwnApi, handleMcp }) {
   const upstream = { hostname: "127.0.0.1", port: upstreamPort, host: `127.0.0.1:${upstreamPort}` };
 
   const server = createServer((req, res) => {
@@ -132,6 +132,13 @@ export function startFrontServer({ webDir, upstreamPort, port, host = "127.0.0.1
     const own = req.method === "GET" || req.method === "HEAD" ? ownPath(url.pathname) : null;
     if (own) return sendFile(res, webDir, own);
     if (url.pathname.startsWith(GSAP_LOCAL_PREFIX) && sendGsap(res, url.pathname)) return;
+    if (url.pathname === "/mcp" && handleMcp) {
+      handleMcp(req, res).catch((err) => {
+        if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: String(err?.message ?? err) }, id: null }));
+      });
+      return;
+    }
     if (url.pathname.startsWith("/fec-api/") && handleOwnApi) {
       handleOwnApi(req, res, url).catch((err) => {
         if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });

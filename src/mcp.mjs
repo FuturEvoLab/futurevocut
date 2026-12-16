@@ -1,0 +1,423 @@
+// FuturEvoCut's MCP server: AI agents (Claude Code, Codex, Cursor…) edit the project
+// that is open in the editor, while the person watches and can take over.
+//
+// Served over Streamable HTTP at /mcp on the editor's own port (local only), and over
+// stdio by `futurevocut mcp`, which forwards to it. Every edit an agent makes is one
+// entry in the editor's history, credited to that agent, so the person can undo it.
+
+import { randomUUID } from "node:crypto";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+import { ENGINES } from "./asr.mjs";
+import {
+  CANVAS_PRESETS,
+  addMedia,
+  addText,
+  bringIntoProject,
+  getCaptions,
+  getProject,
+  makeChineseCaptions,
+  removeClip,
+  setCanvas,
+  setCaptions,
+  splitClip,
+  updateClip,
+} from "./project.mjs";
+
+const INSTRUCTIONS = `FuturEvoCut is a video editor (an open-source CapCut alternative) running on this computer. The person has the project open in the editor and sees every change you make live; they can undo any of your edits from the editor's history.
+
+How to work:
+- Call get_project first: it lists every clip with its id, kind, track, start and duration. Times are seconds on the timeline.
+- To act on "this one" or "what I selected", call get_selection.
+- After visual changes, call view_frame at a moment that shows them, and check the picture before saying you are done.
+- Captions: make_captions recognises Chinese speech on this computer. Then read them with get_captions and fix misheard words or timing with set_captions.
+- Media: add_media takes a path to a video, image or audio file on this computer; files outside the project are copied into its assets folder.
+- Text and captions are usually Chinese. Reply to the person in their language.
+- export_video renders an MP4 into the project's renders folder; it takes a while, so only export when asked.`;
+
+const AGENT_NAMES = [
+  [/claude/i, "Claude"],
+  [/codex/i, "Codex"],
+  [/cursor/i, "Cursor"],
+  [/gemini/i, "Gemini"],
+  [/copilot|vscode|visual studio code/i, "Copilot"],
+  [/windsurf|codeium/i, "Windsurf"],
+  [/cline/i, "Cline"],
+];
+
+function agentName(clientInfo) {
+  const raw = String(clientInfo?.title || clientInfo?.name || "").trim();
+  if (/claude/i.test(raw) && /code/i.test(raw)) return "Claude Code";
+  for (const [re, name] of AGENT_NAMES) if (re.test(raw)) return name;
+  return raw ? raw.slice(0, 40) : "AI 助手";
+}
+
+const json = (value) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });
+const fail = (err) => ({ content: [{ type: "text", text: `出错了：${err?.message ?? err}` }], isError: true });
+
+const clipId = z.string().describe("Clip id from get_project, e.g. video-1, text-2");
+const seconds = z.number().min(0);
+
+/** One MCP server instance per agent connection. */
+function buildServer({ api, activity, editorUrl }) {
+  const server = new McpServer(
+    { name: "futurevocut", title: "FuturEvoCut", version: "0.0.1" },
+    { instructions: INSTRUCTIONS },
+  );
+  const who = () => agentName(server.server.getClientVersion());
+
+  /** Run an edit as one history entry credited to the agent, and show it in the deck. */
+  async function edit(label, work) {
+    const name = who();
+    activity.emit({ who: name, label, state: "start" });
+    try {
+      const result = await api.asHistoryEntry({ kind: "agent", name }, label, work);
+      activity.emit({ who: name, label, state: "done" });
+      return json(result);
+    } catch (err) {
+      activity.emit({ who: name, label, state: "error", message: String(err?.message ?? err) });
+      return fail(err);
+    }
+  }
+
+  async function read(work) {
+    try {
+      return json(await work());
+    } catch (err) {
+      return fail(err);
+    }
+  }
+
+  const readOnly = { readOnlyHint: true, openWorldHint: false };
+  const editing = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+
+  server.registerTool(
+    "get_project",
+    {
+      title: "Read the project",
+      description:
+        "Canvas size, total length and every clip on the timeline (id, kind, track, start, duration, end, source file, text, volume, style), plus the canvas presets and the editor's address.",
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    () =>
+      read(async () => ({
+        ...(await getProject(api)),
+        editor: editorUrl,
+        canvasPresets: Object.fromEntries(Object.entries(CANVAS_PRESETS).map(([k, p]) => [k, `${p.width}×${p.height} ${p.label}`])),
+      })),
+  );
+
+  server.registerTool(
+    "get_selection",
+    {
+      title: "What the person selected",
+      description:
+        "The element the person has selected in the editor right now (its id, text, styles) and the playhead time, or null when nothing is selected.",
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    () =>
+      read(async () => {
+        const { selection, updatedAt } = await api.selection();
+        if (!selection) return { selection: null };
+        const t = selection.target ?? {};
+        return {
+          selection: {
+            id: t.id ?? t.hfId ?? null,
+            label: selection.label,
+            tag: selection.tagName,
+            file: selection.sourceFile,
+            text: selection.textContent,
+            time: selection.currentTime,
+            dataAttributes: selection.dataAttributes,
+            inlineStyles: selection.inlineStyles,
+          },
+          updatedAt,
+        };
+      }),
+  );
+
+  server.registerTool(
+    "view_frame",
+    {
+      title: "Look at a frame",
+      description: "A picture of the video at a moment on the timeline, as the export will draw it.",
+      inputSchema: { time: seconds.describe("Seconds on the timeline") },
+      annotations: readOnly,
+    },
+    async ({ time }) => {
+      try {
+        const { width, height } = await getProject(api);
+        const bytes = await api.frame(time, { width, height });
+        return {
+          content: [
+            { type: "image", data: bytes.toString("base64"), mimeType: "image/jpeg" },
+            { type: "text", text: `${time} 秒处的画面（${width}×${height}）` },
+          ],
+        };
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_media",
+    {
+      title: "Add video, image or audio",
+      description:
+        "Put a media file on the timeline. `path` is a file on this computer (absolute, or relative to the project); files outside the project are copied into its assets folder. Without `start`, video and images go after the last clip (like CapCut's main track) and audio starts at 0. Images last 3 seconds.",
+      inputSchema: {
+        path: z.string().describe("Path to the file"),
+        start: seconds.optional().describe("Seconds on the timeline"),
+      },
+      annotations: editing,
+    },
+    ({ path, start }) =>
+      edit(`添加素材 ${path.split(/[\\/]/).pop()}`, async () => {
+        const rel = await bringIntoProject(api, path);
+        let at = start;
+        if (at === undefined) {
+          const isAudio = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i.test(rel);
+          const project = await getProject(api);
+          const visual = project.clips.filter((c) => ["video", "image"].includes(c.kind) && c.end !== null);
+          at = isAudio ? 0 : Math.max(0, ...visual.map((c) => c.end));
+        }
+        return addMedia(api, { path: rel, start: at });
+      }),
+  );
+
+  server.registerTool(
+    "add_text",
+    {
+      title: "Add text",
+      description:
+        "Put a line of text on the video. Default look: white, bold, 84px, centred at 42% from the top, in a Chinese font installed on this computer. `style` takes CSS properties (e.g. {\"top\":\"70%\",\"color\":\"#ffde59\",\"font-size\":\"96px\"}).",
+      inputSchema: {
+        text: z.string().min(1),
+        start: seconds.default(0),
+        duration: z.number().positive().default(3),
+        style: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional(),
+      },
+      annotations: editing,
+    },
+    ({ text, start, duration, style }) =>
+      edit(`添加文字「${text.slice(0, 20)}」`, async () => {
+        const added = await addText(api, { text, start, duration });
+        return style ? updateClip(api, added.id, { style }) : added;
+      }),
+  );
+
+  server.registerTool(
+    "update_clip",
+    {
+      title: "Move, trim or restyle a clip",
+      description:
+        "Change one clip. Move: start, track. Trim: duration, and mediaStart (where in the source file the clip begins). Text clips: text. Video/audio: volume (0–2), muted, speed (0.25–4). Any visual clip: style, CSS properties to merge (null removes one).",
+      inputSchema: {
+        id: clipId,
+        start: seconds.optional(),
+        duration: z.number().positive().optional(),
+        track: z.number().int().min(0).optional(),
+        mediaStart: seconds.optional(),
+        text: z.string().optional(),
+        volume: z.number().min(0).max(2).optional(),
+        muted: z.boolean().optional(),
+        speed: z.number().min(0.25).max(4).optional(),
+        style: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional(),
+      },
+      annotations: editing,
+    },
+    ({ id, ...changes }) => edit(`修改片段 ${id}`, () => updateClip(api, id, changes)),
+  );
+
+  server.registerTool(
+    "split_clip",
+    {
+      title: "Split a clip",
+      description: "Cut a clip in two at a time on the timeline. The second half gets a new id.",
+      inputSchema: { id: clipId, time: seconds.describe("Seconds on the timeline, inside the clip") },
+      annotations: editing,
+    },
+    ({ id, time }) => edit(`在 ${time} 秒分割 ${id}`, () => splitClip(api, id, time)),
+  );
+
+  server.registerTool(
+    "delete_clip",
+    {
+      title: "Delete a clip",
+      description: "Take a clip off the timeline. The source file stays in the project. The person can undo it in the editor.",
+      inputSchema: { id: clipId },
+      annotations: { ...editing, destructiveHint: true },
+    },
+    ({ id }) => edit(`删除片段 ${id}`, () => removeClip(api, id)),
+  );
+
+  server.registerTool(
+    "set_canvas",
+    {
+      title: "Change the canvas size",
+      description: `Switch the video to a platform size: ${Object.entries(CANVAS_PRESETS)
+        .map(([k, p]) => `${k} = ${p.width}×${p.height} ${p.label}`)
+        .join("; ")}.`,
+      inputSchema: { preset: z.enum(Object.keys(CANVAS_PRESETS)) },
+      annotations: editing,
+    },
+    ({ preset }) => edit(`画布改为 ${CANVAS_PRESETS[preset].label}`, () => setCanvas(api, preset)),
+  );
+
+  server.registerTool(
+    "make_captions",
+    {
+      title: "Chinese speech to captions",
+      description: `Recognise the Chinese speech in the video's sound on this computer and put the captions on their own track (replacing earlier captions). By default every clip with sound is captioned, following cuts and speed changes. Engines: ${Object.entries(
+        ENGINES,
+      )
+        .map(([k, e]) => `${k} = ${e.label}`)
+        .join("; ")}. The first run downloads the speech model (a few hundred MB). Takes from seconds to a few minutes.`,
+      inputSchema: {
+        clipId: z.string().optional().describe("Caption only this clip; default every clip with sound"),
+        engine: z.enum(Object.keys(ENGINES)).default("whisper"),
+      },
+      annotations: editing,
+    },
+    async ({ clipId: id, engine }, extra) => {
+      const name = who();
+      let step = 0;
+      const progress = (message) => {
+        activity.emit({ who: name, label: "生成字幕", state: "start", message });
+        const token = extra?._meta?.progressToken;
+        if (token !== undefined) {
+          extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++step, message } }).catch(() => {});
+        }
+      };
+      const label = "生成中文字幕";
+      activity.emit({ who: name, label, state: "start" });
+      try {
+        const result = await makeChineseCaptions(api, { clipId: id, engine }, progress, (writes) =>
+          api.asHistoryEntry({ kind: "agent", name }, label, writes),
+        );
+        activity.emit({ who: name, label, state: "done" });
+        return json({ ...result, ...(await getCaptions(api)) });
+      } catch (err) {
+        activity.emit({ who: name, label, state: "error", message: String(err?.message ?? err) });
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_captions",
+    {
+      title: "Read the captions",
+      description: "The caption lines on the timeline: [{index, text, start, end}].",
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    () => read(() => getCaptions(api)),
+  );
+
+  server.registerTool(
+    "set_captions",
+    {
+      title: "Rewrite the captions",
+      description:
+        "Replace all caption lines, e.g. to fix misheard words, merge or split lines, or retime them. Pass the full list from get_captions with your changes; lines left out are removed.",
+      inputSchema: {
+        phrases: z.array(z.object({ text: z.string(), start: seconds, end: seconds })),
+      },
+      annotations: editing,
+    },
+    ({ phrases }) => edit("修改字幕", () => setCaptions(api, phrases)),
+  );
+
+  server.registerTool(
+    "undo",
+    {
+      title: "Undo your last edit",
+      description: "Undo the most recent edit you (this agent) made, as listed in the editor's history.",
+      inputSchema: {},
+      annotations: editing,
+    },
+    async () => {
+      const name = who();
+      try {
+        const { entries } = await api.history();
+        const mine = [...entries].reverse().find((e) => e.who?.kind === "agent" && e.who?.name === name && !e.undone);
+        if (!mine) return fail(new Error("历史里没有你做过、还没撤销的修改"));
+        await api.undo(mine.id, { kind: "agent", name });
+        activity.emit({ who: name, label: `撤销「${mine.label}」`, state: "done" });
+        return json({ undone: mine.label });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "export_video",
+    {
+      title: "Export the video",
+      description: "Render the project to a video file in its renders folder and return the file path. Takes a while.",
+      inputSchema: {
+        quality: z.enum(["draft", "standard", "high"]).default("standard"),
+        format: z.enum(["mp4", "mov", "webm"]).default("mp4"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ quality, format }) => {
+      const name = who();
+      activity.emit({ who: name, label: "导出视频", state: "start" });
+      try {
+        const result = await api.render({ quality, format }, (s) =>
+          activity.emit({ who: name, label: "导出视频", state: "start", message: `导出中 ${Math.round(s.progress ?? 0)}%` }),
+        );
+        activity.emit({ who: name, label: "导出视频", state: "done" });
+        return json(result);
+      } catch (err) {
+        activity.emit({ who: name, label: "导出视频", state: "error", message: String(err?.message ?? err) });
+        return fail(err);
+      }
+    },
+  );
+
+  return server;
+}
+
+/**
+ * The /mcp endpoint. Only local agents: the Host must be this machine and browsers
+ * (which send an Origin) are turned away, so no web page can drive the editor.
+ */
+export function createMcpHandler({ api, activity, port }) {
+  const sessions = new Map();
+  const editorUrl = `http://localhost:${port}/`;
+
+  return async function handleMcp(req, res) {
+    const host = String(req.headers.host ?? "").toLowerCase();
+    const okHost = [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host);
+    if (!okHost || req.headers.origin) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Forbidden" }, id: null }));
+      return;
+    }
+
+    const sessionId = req.headers["mcp-session-id"];
+    let transport = typeof sessionId === "string" ? sessions.get(sessionId) : undefined;
+    if (!transport) {
+      if (req.method !== "POST" || sessionId) {
+        res.writeHead(sessionId ? 404 : 400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "No such session" }, id: null }));
+        return;
+      }
+      transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        onsessioninitialized: (id) => sessions.set(id, transport),
+      });
+      transport.onclose = () => transport.sessionId && sessions.delete(transport.sessionId);
+      await buildServer({ api, activity, editorUrl }).connect(transport);
+    }
+    await transport.handleRequest(req, res);
+  };
+}

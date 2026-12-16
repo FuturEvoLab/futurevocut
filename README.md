@@ -10,7 +10,7 @@ Local-first · Chinese-first · MCP built in · Built on <a href="https://github
 </p>
 
 > [!IMPORTANT]
-> **FuturEvoCut is in early development (pre-alpha).** You can import media, add text, turn Chinese speech into captions on your own computer, switch between Douyin / Xiaohongshu / Bilibili canvas sizes and export MP4, all offline. The MCP server, so AI agents can edit the same project, is next. Star or watch to follow along.
+> **FuturEvoCut is in early development (pre-alpha).** You can import media, add text, turn Chinese speech into captions on your own computer, switch between Douyin / Xiaohongshu / Bilibili canvas sizes and export MP4, all offline. Claude Code, Codex, Cursor and other agents can edit the same project with you over MCP. Star or watch to follow along.
 
 <p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut editor in Chinese: a vertical project with a video, a title and generated Chinese captions" width="860"></p>
 
@@ -46,6 +46,47 @@ Recognition runs on your computer; your footage is never uploaded. The first tim
 | Whisper small (default) | ~360 MB | Good; sometimes picks the wrong homophone | MIT |
 | SenseVoice small | ~230 MB | More accurate, ~10× faster, adds punctuation | FunASR Model License: commercial use allowed with attribution, keep the model name |
 
+## Edit with your AI agent (MCP)
+
+While the editor is open, Claude Code, Codex, Cursor and other agents can edit the project you are looking at through MCP. Changes show up live, the status lamp in the top bar says what the agent is doing, and every step goes into the editor's history under the agent's name, so you can undo it or take over at any time.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http futurevocut http://localhost:4646/mcp
+```
+
+**Codex** (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.futurevocut]
+url = "http://localhost:4646/mcp"
+```
+
+**Cursor** (`~/.cursor/mcp.json`)
+
+```json
+{ "mcpServers": { "futurevocut": { "url": "http://localhost:4646/mcp" } } }
+```
+
+For agents that only start servers as a command, use `node <futurevocut folder>/bin/futurevocut.mjs mcp`; it forwards to the running editor.
+
+Then just ask, e.g. "cut the video at 5 s, put a title over the second half, make Chinese captions, fix the misheard words and show me a frame".
+
+| Tool | What it does |
+|---|---|
+| `get_project` | Canvas, length and every clip |
+| `get_selection` | What you have selected in the editor |
+| `view_frame` | A picture of any moment, so the agent can check its work |
+| `add_media` · `add_text` | Add video, images, audio, text |
+| `update_clip` · `split_clip` · `delete_clip` | Move, trim, speed, volume, text and style; split; delete |
+| `set_canvas` | Douyin / Xiaohongshu / Bilibili sizes |
+| `make_captions` · `get_captions` · `set_captions` | On-device Chinese captions; read and fix them |
+| `undo` | Undo the agent's own last edit |
+| `export_video` | Render an MP4 |
+
+The MCP endpoint only accepts connections from this computer; web pages cannot call it.
+
 ## Why
 
 - **CapCut-simple editing, no paywall.** Open the app, drop in clips, cut, add text and captions, export. Vertical 9:16 by default.
@@ -60,7 +101,7 @@ Recognition runs on your computer; your footage is never uploaded. The first tim
 | Open source | ✅ Apache-2.0 | ❌ | ✅ MIT | ✅ Apache-2.0 (desktop app closed) |
 | Free, no account | ✅ | Some features need Pro | ✅ | Local CLI yes; app and cloud need a HeyGen account |
 | CapCut-style simple mode | ✅ goal | ✅ | ✅ | Pro-oriented |
-| AI agents can edit the timeline (MCP) | ✅ local, free | ❌ | Planned (rewrite in progress) | ✅ WebMCP in browser; hosted MCP uses credits |
+| AI agents can edit the timeline (MCP) | ✅ local, free, available now | ❌ | Planned (rewrite in progress) | ✅ WebMCP in browser; hosted MCP uses credits |
 | Chinese captions and UI | ✅ goal | ✅ | ❌ | ❌ |
 | Runs fully offline | ✅ goal | ❌ | ✅ | ✅ (local CLI) |
 
@@ -70,7 +111,8 @@ Recognition runs on your computer; your footage is never uploaded. The first tim
 
 - [x] **Phase 0** — HyperFrames Studio inside a FuturEvoCut shell; one-command start; 9:16 by default; first Chinese UI; analytics off
 - [x] **Phase 1** — Simple mode (media · text · audio · captions · export), fuller Chinese UI, platform canvas presets, on-device Chinese speech-to-captions, fully offline preview
-- [ ] **Phase 2** — Local MCP server: people and agents edit the same project; import CapCut / JianYing drafts
+- [x] **Phase 2a** — Local MCP server: people and agents edit the same project; every agent step can be undone from the history
+- [ ] **Phase 2b** — Import CapCut / JianYing drafts
 - [ ] **Phase 3** — Template library, platform publish packs, upstream contributions to HyperFrames
 
 ## Privacy

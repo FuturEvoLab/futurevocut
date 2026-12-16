@@ -122,6 +122,8 @@ body {
 .fec-status.is-ok { color: var(--fe-text); }
 .fec-status.is-error .fec-led { background: var(--fe-danger); box-shadow: 0 0 8px #ff4a5c80; }
 .fec-status.is-error { color: #ff9aa5; }
+.fec-status.is-agent .fec-led { background: var(--fe-teal); box-shadow: 0 0 10px #7cf3cf99; animation: fec-pulse 1s ease-in-out infinite; }
+.fec-status.is-agent { color: var(--fe-teal); }
 @keyframes fec-pulse { 50% { opacity: .35; } }
 
 /* Segmented switch in an inset tray. */

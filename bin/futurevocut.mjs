@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // FuturEvoCut: open-source CapCut alternative that people and AI agents can both edit.
 // Usage: futurevocut [project-folder] [--port 4646] [--no-open] [--landscape]
+//        futurevocut mcp [--port 4646]   (MCP over stdio, for AI agents)
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -9,8 +10,9 @@ import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFrontServer } from "../src/server.mjs";
-import { createOwnApi } from "../src/api.mjs";
+import { createOwnServices } from "../src/api.mjs";
 import { emptyStarterProject } from "../src/project.mjs";
+import { runStdioBridge } from "../src/mcp-stdio.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, "..", "dist", "web");
@@ -24,6 +26,10 @@ const option = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
+if (args[0] === "mcp") {
+  // stdout belongs to the MCP protocol here: nothing else may print to it.
+  await runStdioBridge({ port: Number(option("--port", "4646")) });
+} else {
 if (flag("--help") || flag("-h")) {
   console.log(`FuturEvoCut — 开源剪映平替，人和 AI 一起剪
 
@@ -33,6 +39,11 @@ if (flag("--help") || flag("-h")) {
   --port <端口>   编辑器网页的端口，默认 4646
   --landscape    新建工程时用横屏 16:9（默认竖屏 9:16）
   --no-open      不自动打开浏览器
+
+让 AI 助手一起剪（编辑器开着时）：
+  Claude Code    claude mcp add --transport http futurevocut http://localhost:4646/mcp
+  其他助手        把 MCP 地址设为 http://localhost:4646/mcp，
+                 或用命令方式：futurevocut mcp [--port 4646]
 `);
   process.exit(0);
 }
@@ -138,16 +149,19 @@ preview.on("exit", (code) => {
 
 try {
   await waitFor(`http://127.0.0.1:${upstreamPort}/`, preview);
-  const handleOwnApi = createOwnApi({ upstreamPort, projectId: basename(dir), projectDir: dir });
-  await startFrontServer({ webDir, upstreamPort, port, handleOwnApi });
+  const { handleOwnApi, handleMcp } = createOwnServices({ upstreamPort, projectId: basename(dir), projectDir: dir, port });
+  await startFrontServer({ webDir, upstreamPort, port, handleOwnApi, handleMcp });
 } catch (err) {
   console.error(String(err?.message ?? err));
   stop();
 }
 
 const url = `http://localhost:${port}/`;
-console.log(`\nFuturEvoCut 已启动：${url}\n工程文件夹：${dir}\n按 Ctrl+C 退出\n`);
+console.log(
+  `\nFuturEvoCut 已启动：${url}\n工程文件夹：${dir}\nAI 助手（MCP）地址：${url}mcp\n按 Ctrl+C 退出\n`,
+);
 if (!flag("--no-open")) {
   const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
   spawn(opener, [url], { stdio: "ignore", detached: true }).unref();
+}
 }
