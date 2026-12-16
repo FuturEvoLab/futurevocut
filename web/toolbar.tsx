@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Lang } from "./i18n";
-import { IconCanvas, IconCaptions, IconExport, IconImport, IconText, IconTrim, LogoMark } from "./icons";
+import { IconCanvas, IconCaptions, IconExport, IconImport, IconMusic, IconText, IconTransition, IconTrim, LogoMark } from "./icons";
 
 // FuturEvoCut's deck: brand, project readout, the CapCut-style quick actions (import media,
 // add text, captions, canvas size, export), status, mode and language. The buttons call
@@ -16,11 +16,13 @@ type ProjectInfo = {
   clipCount: number;
   presets: Preset[];
   textStyles: Choice[];
+  transitions: Choice[];
   engines: Engine[];
 };
 type SoundClip = { id: string; src: string; kind: string };
 type Choice = { key: string; label: string };
 type Look = { preset: string; position: string; size: string };
+type Music = { src: string; volume: number; duck: boolean; clips: string[] };
 type CaptionLook = { count: number; look: Look | null; styles: Choice[]; positions: Choice[]; sizes: Choice[] };
 type Job = { id: string; status: "running" | "done" | "failed"; message: string; error: string | null };
 type Tone = "idle" | "busy" | "ok" | "error" | "agent";
@@ -63,7 +65,10 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [status, setStatus] = useState<{ text: string; tone: Tone }>({ text: "就绪", tone: "idle" });
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<"text" | "captions" | "pauses" | null>(null);
+  const [open, setOpen] = useState<"text" | "captions" | "pauses" | "music" | "transitions" | null>(null);
+  const [music, setMusic] = useState<Music | null>(null);
+  const [transition, setTransition] = useState("fade");
+  const musicInput = useRef<HTMLInputElement>(null);
   const [textValue, setTextValue] = useState("");
   const [textLook, setTextLook] = useState("title");
   const [minPause, setMinPause] = useState(0.4);
@@ -74,6 +79,13 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const deckRef = useRef<HTMLElement>(null);
+
+  // Tool buttons show only icons in narrow windows: keep their names as tooltips.
+  useEffect(() => {
+    deckRef.current?.querySelectorAll<HTMLButtonElement>(".fec-tool").forEach((b) => {
+      if (!b.title) b.title = b.textContent?.trim() ?? "";
+    });
+  });
 
   const refresh = () =>
     fecApi<ProjectInfo>("project").then(setInfo, (e) => say(String((e as Error).message), "error"));
@@ -183,6 +195,59 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
     await run("加文字", async () => {
       await fecApi("text", { text, start: playhead(), duration: 3, look: textLook });
       return "已添加文字（3 秒），可在右侧「设计」里改样式";
+    });
+  }
+
+  async function openMusic() {
+    if (open === "music") return setOpen(null);
+    setOpen("music");
+    try {
+      setMusic((await fecApi<{ music: Music | null }>("music")).music);
+    } catch {
+      setMusic(null);
+    }
+  }
+
+  async function changeMusic(change: { path?: string; volume?: number; duck?: boolean }, label = "背景音乐") {
+    await run(label, async () => {
+      const r = await fecApi<{ clips: string[]; speech: number; duck: boolean; volume: number }>("music", change);
+      setMusic((await fecApi<{ music: Music | null }>("music")).music);
+      return r.duck ? `背景音乐已铺满，${r.speech} 处说话时自动压低` : `背景音乐已铺满（音量 ${Math.round(r.volume * 100)}%）`;
+    });
+  }
+
+  async function uploadAndLay(files: FileList | null) {
+    const file = files?.[0];
+    if (!file || !info) return;
+    if (musicInput.current) musicInput.current.value = "";
+    let path = "";
+    try {
+      say(`上传「${file.name}」…`);
+      const form = new FormData();
+      form.append("file", file);
+      const up = await fetch(`/api/projects/${encodeURIComponent(info.projectId)}/upload?dir=assets`, { method: "POST", body: form });
+      const upJson = await up.json();
+      if (!up.ok || !upJson.files?.length) throw new Error(upJson.error ?? "上传失败");
+      path = upJson.files[0];
+    } catch (e) {
+      return say(`上传失败：${(e as Error).message}`, "error");
+    }
+    await changeMusic({ path, duck: music?.duck ?? true, volume: music?.volume ?? 0.3 });
+  }
+
+  async function removeMusic() {
+    await run("去掉背景音乐", async () => {
+      await fecApi("music/remove", {});
+      setMusic(null);
+      return "已去掉背景音乐";
+    });
+  }
+
+  async function applyTransitions() {
+    setOpen(null);
+    await run("加转场", async () => {
+      const r = await fecApi<{ cuts: number; label: string }>("transitions", { type: transition, duration: 0.6 });
+      return `已在 ${r.cuts} 个剪切点加上「${r.label}」，开头淡入、结尾淡出`;
     });
   }
 
@@ -394,6 +459,95 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                   </button>
                 </>
               )}
+            </div>
+          )}
+        </div>
+
+        <div className="fec-pop-wrap">
+          <button className={`fec-tool${open === "music" ? " is-on" : ""}`} disabled={disabled} onClick={openMusic}>
+            <IconMusic />
+            {zh ? "音乐" : "Music"}
+          </button>
+          <input ref={musicInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg" hidden onChange={(e) => uploadAndLay(e.target.files)} />
+          {open === "music" && (
+            <div className="fec-pop fec-pop-wide">
+              <div className="fec-pop-title">{zh ? "背景音乐" : "Background music"}</div>
+              {music ? (
+                <>
+                  <div className="fec-music-now">
+                    <IconMusic size={16} />
+                    <span>{music.src.split("/").pop()}</span>
+                    <em>{music.clips.length > 1 ? `循环 ${music.clips.length} 次` : "铺满全片"}</em>
+                  </div>
+                  <label className="fec-field">
+                    <span>音量 {Math.round(music.volume * 100)}%</span>
+                    <input
+                      className="fec-range"
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={music.volume}
+                      onChange={(e) => setMusic({ ...music, volume: Number(e.target.value) })}
+                      onPointerUp={() => changeMusic({ volume: music.volume }, "调整音量")}
+                      onKeyUp={() => changeMusic({ volume: music.volume }, "调整音量")}
+                    />
+                  </label>
+                  <label className="fec-check">
+                    <input type="checkbox" checked={music.duck} onChange={(e) => changeMusic({ duck: e.target.checked })} />
+                    有人说话时自动压低音乐
+                  </label>
+                  <div className="fec-pop-row">
+                    <button className="fec-btn" onClick={() => musicInput.current?.click()}>
+                      换一首
+                    </button>
+                    <button className="fec-btn" onClick={() => changeMusic({}, "重新铺音乐")} title="剪辑后时长变了，重新铺满并对齐说话的位置">
+                      重新对齐
+                    </button>
+                    <button className="fec-btn fec-btn-danger" onClick={removeMusic}>
+                      去掉
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="fec-note">
+                    选一首音乐，自动铺满整个视频（不够长会循环），开头淡入、结尾淡出。
+                    <br />
+                    <span className="fec-chip">LOCAL</span> 有人说话的地方音乐自动变小，说完再恢复。
+                  </p>
+                  <button className="fec-btn fec-btn-primary fec-btn-block" onClick={() => musicInput.current?.click()}>
+                    选择音乐文件
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="fec-pop-wrap">
+          <button className={`fec-tool${open === "transitions" ? " is-on" : ""}`} disabled={disabled} onClick={() => setOpen(open === "transitions" ? null : "transitions")}>
+            <IconTransition />
+            {zh ? "转场" : "Transitions"}
+          </button>
+          {open === "transitions" && (
+            <div className="fec-pop fec-pop-wide">
+              <div className="fec-pop-title">{zh ? "给每个剪切点加转场" : "A transition at every cut"}</div>
+              <div className="fec-looks">
+                {info?.transitions.map((t) => (
+                  <button key={t.key} className={`fec-look fec-tr-${t.key}${transition === t.key ? " is-on" : ""}`} onClick={() => setTransition(t.key)} title={t.label}>
+                    <span className="fec-look-sample">
+                      <i />
+                      <i />
+                    </span>
+                    <span className="fec-look-name">{t.label}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="fec-note">视频和图片首尾相接的地方都会加上，开头淡入、结尾淡出。单个片段的转场可以让 AI 助手改。</p>
+              <button className="fec-btn fec-btn-primary fec-btn-block" onClick={applyTransitions}>
+                应用到全部剪切点
+              </button>
             </div>
           )}
         </div>

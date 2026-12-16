@@ -13,7 +13,12 @@ import {
   emptyStarterProject,
   getCaptions,
   getProject,
+  addTransitions,
   keepIntervals,
+  listSoundClips,
+  removeBackgroundMusic,
+  setBackgroundMusic,
+  setClipTransition,
   phrasesFromTranscript,
   removePauses,
   removeClip,
@@ -23,7 +28,7 @@ import {
   splitClip,
   updateClip,
 } from "../src/project.mjs";
-import { STARTER_HTML, fakeHyperFrames, makeTestVideo } from "./helpers.mjs";
+import { STARTER_HTML, fakeHyperFrames, makeTestMusic, makeTestVideo } from "./helpers.mjs";
 
 describe("phrasesFromTranscript", () => {
   test("turns Traditional into Simplified and splits at punctuation", () => {
@@ -204,6 +209,7 @@ describe("project edits", () => {
     ]);
     // Speech at 0.5–1.5 s and 4–5 s of the file: 3.5 s of pause and silence to cut.
     const speech = [{ start: 0.5, end: 1.5 }, { start: 4, end: 5 }];
+    await setClipTransition(api, { id: clip.id, side: "both", type: "zoom", duration: 0.3 });
     const r = await removePauses(api, { clipId: clip.id, pad: 0, detect: async () => speech });
     assert.equal(r.pieces, 2);
     assert.equal(r.removedSeconds, 4);
@@ -213,6 +219,10 @@ describe("project edits", () => {
       [start, 1, 0.5],
       [start + 1, 1, 4],
     ]);
+    assert.equal(pieces[0].transitionIn, "zoom 0.3", "the first piece keeps the way in");
+    assert.equal(pieces[0].transitionOut, undefined, "no transition inside the cut-down clip");
+    assert.equal(pieces[1].transitionIn, undefined);
+    assert.equal(pieces[1].transitionOut, "zoom 0.3", "the last piece keeps the way out");
     assert.equal(p.clips.find((c) => c.id === title.id).start, start + 1, "text follows its words");
     assert.equal(p.clips.find((c) => c.id === tail.id).start, start + 2, "later clips move up");
     const caps = (await getCaptions(api)).phrases;
@@ -222,6 +232,61 @@ describe("project edits", () => {
     ]);
     const again = await removePauses(api, { clipId: r.clips[0], pad: 0, detect: async () => [{ start: 0.5, end: 1.5 }] });
     assert.equal(again.removedSeconds, 0, "nothing left to cut");
+  });
+
+  test("transitions go on the cuts between shots, once, and splits keep them at the ends", async () => {
+    const shots = (await getProject(api)).clips.filter((c) => c.kind === "video");
+    const r = await addTransitions(api, { type: "zoom", duration: 0.6 });
+    assert.ok(r.cuts >= 1, `cuts ${r.cuts}`);
+    let html = await hf.readIndex();
+    assert.equal(html.match(/id="fec-transitions"/g).length, 1);
+    await addTransitions(api, { type: "flash" });
+    html = await hf.readIndex();
+    assert.equal(html.match(/id="fec-transitions"/g).length, 1, "the page script is added only once");
+    let p = await getProject(api);
+    const second = p.clips.find((c) => c.id === shots[1].id);
+    assert.equal(second.transitionIn, "flash 0.3");
+    const last = p.clips.filter((c) => c.kind === "video").at(-1);
+    assert.equal(last.transitionOut, "fade 0.8", "the video fades out at the end");
+    const halves = await splitClip(api, last.id, last.start + last.duration / 2);
+    assert.equal(halves.first.transitionOut, undefined, "no transition at the new cut");
+    assert.equal(halves.second.transitionOut, "fade 0.8", "the end fade stays at the end");
+    const t = await setClipTransition(api, { id: halves.second.id, side: "out", type: "none" });
+    assert.equal(t.transitionOut, undefined);
+    await assert.rejects(setClipTransition(api, { id: last.id, type: "spin" }), /转场只能是/);
+    html = await hf.readIndex();
+    assert.match(html, /data-fade-in="0\.3"/, "the sound eases in with the picture");
+  });
+
+  test("background music fills the video, repeats, and dips under speech", async () => {
+    const mediaDir = await mkdtemp(join(tmpdir(), "fec-media-"));
+    const song = await bringIntoProject(api, await makeTestMusic(mediaDir, 4));
+    await rm(mediaDir, { recursive: true, force: true });
+    const before = (await getProject(api)).duration;
+    const sound = await listSoundClips(api);
+    // Pretend every sound clip speaks for its first second.
+    const detect = async () => [{ start: 0, end: 1 }];
+    const r = await setBackgroundMusic(api, { path: song, volume: 0.25, detect });
+    assert.equal(r.clips.length, Math.ceil(before / 4), "repeated to fill the video");
+    assert.ok(r.speech >= 1);
+    let p = await getProject(api);
+    assert.equal(p.duration, before, "music never makes the video longer");
+    const music = p.clips.filter((c) => c.music);
+    assert.equal(music.length, r.clips.length);
+    assert.equal(music[0].volume, 0.25);
+    const html = await hf.readIndex();
+    assert.match(html, /data-automation="\{&quot;version&quot;:1|data-automation='\{"version":1/, "volume lane written");
+    assert.match(html, /"v":0\.3|&quot;v&quot;:0\.3/, "dips to 30% under speech");
+    assert.equal((await listSoundClips(api)).length, sound.length, "music is not captioned or cut");
+
+    const again = await setBackgroundMusic(api, { volume: 0.5, duck: false, detect });
+    assert.equal(again.src, song, "the same song is laid again");
+    p = await getProject(api);
+    assert.ok(p.clips.filter((c) => c.music).every((c) => c.volume === 0.5));
+    assert.doesNotMatch(await hf.readIndex(), /data-automation/);
+    await removeBackgroundMusic(api);
+    assert.equal((await getProject(api)).clips.filter((c) => c.music).length, 0);
+    await assert.rejects(removeBackgroundMusic(api), /没有背景音乐/);
   });
 
   test("edits made together become one history entry with the right author", async () => {

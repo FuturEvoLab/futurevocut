@@ -59,6 +59,22 @@ export const IconTrim = ({ size }: P) => (
   </svg>
 );
 
+export const IconMusic = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M9 18V6l11-2v12" />
+    <circle cx="6.5" cy="18" r="2.5" />
+    <circle cx="17.5" cy="16" r="2.5" />
+  </svg>
+);
+
+export const IconTransition = ({ size }: P) => (
+  <svg {...base(size)}>
+    <rect x="3" y="6" width="8" height="12" rx="1.5" />
+    <rect x="13" y="6" width="8" height="12" rx="1.5" opacity=".55" />
+    <path d="M9.5 12h5M12.5 10l2 2-2 2" />
+  </svg>
+);
+
 export const IconCanvas = ({ size }: P) => (
   <svg {...base(size)}>
     <rect x="7" y="3" width="10" height="18" rx="2" />

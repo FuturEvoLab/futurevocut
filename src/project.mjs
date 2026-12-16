@@ -469,6 +469,11 @@ function describeClip(el) {
     if (rate !== 1) clip.speed = rate;
   }
   if (kind === "text") clip.text = el.textContent.trim().slice(0, 300);
+  if (el.hasAttribute("data-fec-bgm")) clip.music = true;
+  for (const side of ["in", "out"]) {
+    const t = el.getAttribute(`data-fec-${side}`);
+    if (t) clip[side === "in" ? "transitionIn" : "transitionOut"] = t;
+  }
   if (kind === "composition" || kind === "captions") clip.source = el.getAttribute("data-composition-src");
   const style = el.getAttribute("style");
   if (style && (kind === "text" || kind === "image" || kind === "video")) clip.style = style;
@@ -595,6 +600,9 @@ export async function splitClip(api, id, at) {
       const mediaStart = num(el.getAttribute("data-media-start"));
       second.setAttribute("data-media-start", String(round2(mediaStart + (cut - start) * rate)));
     }
+    for (const [node, attrs] of [[el, ["data-fec-out", "data-fade-out"]], [second, ["data-fec-in", "data-fade-in"]]]) {
+      for (const a of attrs) node.removeAttribute(a);
+    }
     el.after(second);
     ensureRootCovers(root, 0);
     return { first: describeClip(el), second: describeClip(second) };
@@ -628,6 +636,7 @@ export async function listSoundClips(api) {
   const { document: doc } = parseSourceDocument(content);
   const root = rootOf(doc);
   return [...root.querySelectorAll("video[src], audio[src]")]
+    .filter((el) => !el.hasAttribute("data-fec-bgm"))
     .filter((el) => el.tagName.toLowerCase() === "audio" || el.getAttribute("data-has-audio") === "true")
     .map((el) => ({
       id: el.getAttribute("id"),
@@ -1004,7 +1013,7 @@ export async function removePauses(
       const { root, el } = clipById(doc, clip.id);
       // Everything else on the timeline follows the new times.
       for (const other of timedClips(root)) {
-        if (other === el || other.getAttribute("id") === "captions") continue;
+        if (other === el || other.getAttribute("id") === "captions" || other.hasAttribute("data-fec-bgm")) continue;
         const s = num(other.getAttribute("data-start"));
         const d = num(other.getAttribute("data-duration"), 0);
         if (s + (d || 0) <= clip.start) continue;
@@ -1014,8 +1023,11 @@ export async function removePauses(
       }
       const made = [];
       let at = clip.start;
+      // The clip's end transition belongs to its last piece; copy it before the first piece loses it.
+      const endAttrs = ["data-fec-out", "data-fade-out"].map((a) => [a, el.getAttribute(a)]);
+      const cloneFrom = el.cloneNode(true);
       keep.forEach((k, i) => {
-        const piece = i === 0 ? el : el.cloneNode(true);
+        const piece = i === 0 ? el : cloneFrom.cloneNode(true);
         if (i > 0) {
           piece.setAttribute("id", uniqueId(doc, String(el.getAttribute("id")).replace(/-\d+$/, "") || "clip"));
           made.at(-1).after(piece);
@@ -1023,6 +1035,9 @@ export async function removePauses(
         piece.setAttribute("data-start", String(round2(at)));
         piece.setAttribute("data-media-start", String(k.start));
         piece.setAttribute("data-duration", String(round2((k.end - k.start) / rate)));
+        if (i > 0) for (const a of ["data-fec-in", "data-fade-in"]) piece.removeAttribute(a);
+        if (i < keep.length - 1) for (const a of ["data-fec-out", "data-fade-out"]) piece.removeAttribute(a);
+        else for (const [a, v] of endAttrs) if (v !== null) piece.setAttribute(a, v);
         made.push(piece);
         at += (k.end - k.start) / rate;
       });
@@ -1039,6 +1054,271 @@ export async function removePauses(
         .filter((p) => p.end - p.start >= 0.08);
       await setCaptions(api, moved);
     }
+    // Music is laid again for the shorter video, ducking under the moved speech.
+    const hasMusic = await api.readText("index.html").then((f) => f.content.includes("data-fec-bgm"));
+    if (hasMusic) await setBackgroundMusic(api, { detect });
     return { removedSeconds: removed, pieces: pieces.length, clips: pieces, length: (await projectSummary(api)).duration };
   });
+}
+
+// ── Background music ─────────────────────────────────────────────────────────
+/** How far the music drops while someone speaks (times its own volume). */
+const DUCK_LEVEL = 0.3;
+
+/** Where people speak on the timeline, in timeline seconds, merged. */
+export async function speechOnTimeline(api, detect = detectSpeech, onProgress = () => {}) {
+  const clips = (await listSoundClips(api)).filter((c) => c.duration !== null);
+  const bySrc = new Map();
+  for (const c of clips) {
+    if (!bySrc.has(c.src)) bySrc.set(c.src, await detect(api.inside(c.src), onProgress));
+  }
+  const spans = [];
+  for (const c of clips) {
+    const rate = c.speed || 1;
+    const from = c.mediaStart;
+    const to = from + c.duration * rate;
+    for (const s of bySrc.get(c.src)) {
+      const a = Math.max(from, s.start);
+      const b = Math.min(to, s.end);
+      if (b - a > 0.05) spans.push({ start: c.start + (a - from) / rate, end: c.start + (b - from) / rate });
+    }
+  }
+  spans.sort((a, b) => a.start - b.start);
+  const merged = [];
+  for (const s of spans) {
+    const last = merged.at(-1);
+    if (last && s.start - last.end < 0.8) last.end = Math.max(last.end, s.end);
+    else merged.push({ ...s });
+  }
+  return merged.map((s) => ({ start: round2(s.start), end: round2(s.end) }));
+}
+
+/** The duck envelope as timeline breakpoints: full volume, dipping under each stretch of speech. */
+function duckPoints(speech) {
+  const pts = [];
+  for (const s of speech) {
+    pts.push({ t: s.start - 0.3, v: 1 }, { t: s.start, v: DUCK_LEVEL }, { t: s.end, v: DUCK_LEVEL }, { t: s.end + 0.5, v: 1 });
+  }
+  // Overlapping ramps (speech close together) stay down instead of bouncing.
+  const out = [];
+  for (const p of pts) {
+    while (out.length && out.at(-1).t >= p.t) {
+      const prev = out.pop();
+      p.v = Math.min(p.v, prev.v);
+    }
+    out.push(p);
+  }
+  return out;
+}
+
+function gainAt(points, t) {
+  if (!points.length || t <= points[0].t) return points[0]?.v ?? 1;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    if (t <= b.t) return a.v + ((b.v - a.v) * (t - a.t)) / (b.t - a.t);
+  }
+  return points.at(-1).v;
+}
+
+/** One music clip's volume lane, in its own time, or null when it never dips. */
+function laneFor(points, from, to) {
+  const inside = points.filter((p) => p.t > from && p.t < to);
+  if (!inside.length && gainAt(points, from) === 1) return null;
+  const local = [{ t: 0, v: gainAt(points, from) }, ...inside.map((p) => ({ t: p.t - from, v: p.v })), { t: to - from, v: gainAt(points, to) }]
+    .slice(0, 512)
+    .map((p) => ({ t: round2(p.t), v: round2(p.v) }));
+  return JSON.stringify({ version: 1, lanes: [{ target: "volume", points: local }] });
+}
+
+function musicClips(root) {
+  return timedClips(root).filter((el) => el.hasAttribute("data-fec-bgm"));
+}
+
+/**
+ * Lay music under the whole video, repeated if it is shorter, quieter wherever
+ * someone speaks. Without `path`, lays the current music again (after edits).
+ */
+export async function setBackgroundMusic(
+  api,
+  { path, volume, duck, detect = detectSpeech } = {},
+  onProgress = () => {},
+  commit = (w) => w(),
+) {
+  const { content } = await api.readText("index.html");
+  const doc0 = parseSourceDocument(content).document;
+  const current = musicClips(rootOf(doc0))[0];
+  const src = path ?? current?.getAttribute("src");
+  if (!src) throw new Error("还没有背景音乐，先选一首");
+  volume = Math.min(2, Math.max(0, Number(volume ?? (current ? num(current.getAttribute("data-volume"), 0.3) : 0.3))));
+  duck = duck ?? (current ? current.getAttribute("data-fec-bgm") === "duck" : true);
+  const facts = await probeMedia(api.inside(src));
+  if (!facts.hasAudio || !facts.duration) throw new Error(`这个文件里没有声音：${src}`);
+  const length = timedClips(rootOf(doc0))
+    .filter((el) => !el.hasAttribute("data-fec-bgm") && el.getAttribute("id") !== "captions")
+    .reduce((n, el) => Math.max(n, num(el.getAttribute("data-start")) + num(el.getAttribute("data-duration"), 0)), 0);
+  if (length <= 0) throw new Error("时间轴上还没有内容，先放视频或图片");
+  const speech = duck ? await speechOnTimeline(api, detect, onProgress) : [];
+  const points = duckPoints(speech);
+
+  return commit(() =>
+    api.editIndex((doc) => {
+      const root = rootOf(doc);
+      for (const el of musicClips(root)) el.remove();
+      const track = freeTrack(root, 0, length);
+      const ids = [];
+      for (let t = 0; t < length - 0.05; t += facts.duration) {
+        const d = round2(Math.min(facts.duration, length - t));
+        const el = doc.createElement("audio");
+        el.setAttribute("id", uniqueId(doc, "music"));
+        el.setAttribute("class", "clip");
+        el.setAttribute("src", src);
+        el.setAttribute("data-start", String(round2(t)));
+        el.setAttribute("data-duration", String(d));
+        el.setAttribute("data-track-index", String(track));
+        el.setAttribute("data-volume", String(round2(volume)));
+        el.setAttribute("data-fec-bgm", duck ? "duck" : "flat");
+        if (t === 0) el.setAttribute("data-fade-in", String(Math.min(0.8, d / 2)));
+        if (t + d >= length - 0.05) el.setAttribute("data-fade-out", String(round2(Math.min(2, d / 2))));
+        const lane = laneFor(points, t, t + d);
+        if (lane) el.setAttribute("data-automation", lane);
+        root.appendChild(el);
+        ids.push(el.getAttribute("id"));
+      }
+      ensureRootCovers(root, 0);
+      return { src, volume: round2(volume), duck, clips: ids, speech: speech.length, length: round2(length) };
+    }),
+  );
+}
+
+export async function removeBackgroundMusic(api) {
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    const found = musicClips(root);
+    if (!found.length) throw new Error("没有背景音乐");
+    for (const el of found) el.remove();
+    ensureRootCovers(root, 0);
+    return { removed: found.length };
+  });
+}
+
+// ── Transitions ──────────────────────────────────────────────────────────────
+export const TRANSITIONS = {
+  fade: "渐隐渐显",
+  flash: "闪白",
+  zoom: "放大切入",
+  blur: "模糊过渡",
+  slide: "左滑推入",
+};
+
+/** Read by the page: one tween per clip edge, from data-fec-in / data-fec-out. */
+const TRANSITION_SCRIPT = `
+(function () {
+  // FuturEvoCut transitions. Each clip's data-fec-in / data-fec-out reads "type seconds".
+  var root = document.querySelector("[data-composition-id]");
+  var tl = root && window.__timelines && window.__timelines[root.getAttribute("data-composition-id")];
+  if (!tl || !window.gsap) return;
+  var FX = {
+    fade: [{ opacity: 0 }, { opacity: 1 }, { opacity: 0 }],
+    flash: [{ filter: "brightness(6)" }, { filter: "brightness(1)" }, { filter: "brightness(6)" }],
+    zoom: [{ opacity: 0, scale: 1.18 }, { opacity: 1, scale: 1 }, { opacity: 0, scale: 0.92 }],
+    blur: [{ opacity: 0, filter: "blur(28px)" }, { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(28px)" }],
+    slide: [{ xPercent: 100 }, { xPercent: 0 }, { xPercent: -100 }]
+  };
+  root.querySelectorAll("[data-fec-in], [data-fec-out]").forEach(function (el) {
+    var start = parseFloat(el.getAttribute("data-start")) || 0;
+    var dur = parseFloat(el.getAttribute("data-duration")) || 0;
+    ["in", "out"].forEach(function (side) {
+      var v = (el.getAttribute("data-fec-" + side) || "").split(" ");
+      var fx = FX[v[0]];
+      var d = Math.min(parseFloat(v[1]) || 0.4, dur / 2);
+      if (!fx || !(d > 0)) return;
+      if (side === "in") tl.fromTo(el, fx[0], Object.assign({ duration: d, ease: "power2.out", immediateRender: false }, fx[1]), start);
+      else tl.fromTo(el, fx[1], Object.assign({ duration: d, ease: "power2.in", immediateRender: false }, fx[2]), start + dur - d);
+    });
+  });
+})();
+`;
+
+function ensureTransitionScript(doc) {
+  if (doc.getElementById("fec-transitions")) return;
+  const script = doc.createElement("script");
+  script.setAttribute("id", "fec-transitions");
+  script.textContent = TRANSITION_SCRIPT;
+  doc.body.appendChild(script);
+}
+
+function setEdge(el, side, type, duration) {
+  const attr = `data-fec-${side}`;
+  const fade = side === "in" ? "data-fade-in" : "data-fade-out";
+  const sound = kindOf(el) === "video" && el.getAttribute("data-has-audio") === "true";
+  if (!type || type === "none") {
+    el.removeAttribute(attr);
+    if (sound) el.removeAttribute(fade);
+    return;
+  }
+  if (!TRANSITIONS[type]) throw new Error(`转场只能是：${Object.keys(TRANSITIONS).join(" / ")} / none`);
+  const d = round2(Math.min(2, Math.max(0.1, Number(duration) || 0.4)));
+  el.setAttribute(attr, `${type} ${d}`);
+  // The sound eases with the picture, so cuts do not click.
+  if (sound) el.setAttribute(fade, String(Math.min(d, 0.3)));
+}
+
+const VISUAL = new Set(["video", "image", "text"]);
+
+/** A transition on one edge of one clip: side "in", "out" or "both"; type "none" removes it. */
+export async function setClipTransition(api, { id, side = "both", type = "fade", duration = 0.4 }) {
+  return api.editIndex((doc) => {
+    const { el } = clipById(doc, id);
+    if (!VISUAL.has(kindOf(el))) throw new Error("只有视频、图片和文字可以加转场");
+    ensureTransitionScript(doc);
+    for (const s of side === "both" ? ["in", "out"] : [side]) setEdge(el, s, type, duration);
+    return describeClip(el);
+  });
+}
+
+/**
+ * The same transition at every cut between video and image clips that follow
+ * each other, plus a fade in at the start and out at the end when `ends`.
+ */
+export async function addTransitions(api, { type = "fade", duration = 0.6, ends = true } = {}) {
+  if (!TRANSITIONS[type]) throw new Error(`转场只能是：${Object.keys(TRANSITIONS).join(" / ")}`);
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    const shots = timedClips(root)
+      .filter((el) => ["video", "image"].includes(kindOf(el)))
+      .sort((a, b) => num(a.getAttribute("data-start")) - num(b.getAttribute("data-start")));
+    if (!shots.length) throw new Error("时间轴上还没有视频或图片");
+    ensureTransitionScript(doc);
+    const half = duration / 2;
+    let cuts = 0;
+    for (let i = 1; i < shots.length; i++) {
+      const a = shots[i - 1];
+      const b = shots[i];
+      const aEnd = num(a.getAttribute("data-start")) + num(a.getAttribute("data-duration"), 0);
+      if (Math.abs(aEnd - num(b.getAttribute("data-start"))) > 0.05) continue;
+      setEdge(a, "out", type, half);
+      setEdge(b, "in", type, half);
+      cuts++;
+    }
+    if (ends) {
+      setEdge(shots[0], "in", "fade", 0.5);
+      setEdge(shots.at(-1), "out", "fade", 0.8);
+    }
+    return { type, label: TRANSITIONS[type], cuts, ends };
+  });
+}
+
+/** The music under the video, or null. */
+export async function getBackgroundMusic(api) {
+  const { content } = await api.readText("index.html");
+  const found = musicClips(rootOf(parseSourceDocument(content).document));
+  if (!found.length) return null;
+  const el = found[0];
+  return {
+    src: el.getAttribute("src"),
+    volume: num(el.getAttribute("data-volume"), 0.3),
+    duck: el.getAttribute("data-fec-bgm") === "duck",
+    clips: found.map((e) => e.getAttribute("id")),
+  };
 }

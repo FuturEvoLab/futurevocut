@@ -24,6 +24,12 @@ import {
   setCaptionLook,
   removePauses,
   TEXT_STYLES,
+  TRANSITIONS,
+  addTransitions,
+  getBackgroundMusic,
+  removeBackgroundMusic,
+  setBackgroundMusic,
+  setClipTransition,
   CAPTION_POSITIONS,
   CAPTION_SIZES,
   CAPTION_STYLES,
@@ -103,13 +109,14 @@ function buildServer({ api, activity, editorUrl }) {
     {
       title: "Read the project",
       description:
-        "Canvas size, total length and every clip on the timeline (id, kind, track, start, duration, end, source file, text, volume, style), plus the canvas presets and the editor's address.",
+        "Canvas size, total length and every clip on the timeline (id, kind, track, start, duration, end, source file, text, volume, style, transitionIn/Out; music clips are marked music), the background music, plus the canvas presets and the editor's address.",
       inputSchema: {},
       annotations: readOnly,
     },
     () =>
       read(async () => ({
         ...(await getProject(api)),
+        music: await getBackgroundMusic(api),
         editor: editorUrl,
         canvasPresets: Object.fromEntries(Object.entries(CANVAS_PRESETS).map(([k, p]) => [k, `${p.width}×${p.height} ${p.label}`])),
       })),
@@ -262,6 +269,81 @@ function buildServer({ api, activity, editorUrl }) {
       annotations: { ...editing, destructiveHint: true },
     },
     ({ id }) => edit(`删除片段 ${id}`, () => removeClip(api, id)),
+  );
+
+  server.registerTool(
+    "set_background_music",
+    {
+      title: "Background music",
+      description:
+        "Lay a song under the whole video (repeated if shorter, fading in and out). With duck (default) it gets quieter wherever someone speaks, found on this computer. `path` is a music file anywhere on this computer; leave it out to change volume/duck of the current music, or to lay it again after big edits. volume 0–2 (default 0.3). Replaces earlier music.",
+      inputSchema: {
+        path: z.string().optional(),
+        volume: z.number().min(0).max(2).optional(),
+        duck: z.boolean().optional(),
+      },
+      annotations: editing,
+    },
+    async ({ path, volume, duck }) => {
+      const name = who();
+      const label = "背景音乐";
+      activity.emit({ who: name, label, state: "start" });
+      try {
+        const rel = path ? await bringIntoProject(api, path) : undefined;
+        const result = await setBackgroundMusic(
+          api,
+          { path: rel, volume, duck },
+          (message) => activity.emit({ who: name, label, state: "start", message }),
+          (writes) => api.asHistoryEntry({ kind: "agent", name }, label, writes),
+        );
+        activity.emit({ who: name, label, state: "done" });
+        return json(result);
+      } catch (err) {
+        activity.emit({ who: name, label, state: "error", message: String(err?.message ?? err) });
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "remove_background_music",
+    { title: "Remove the background music", description: "Take the background music out.", inputSchema: {}, annotations: editing },
+    () => edit("去掉背景音乐", () => removeBackgroundMusic(api)),
+  );
+
+  server.registerTool(
+    "add_transitions",
+    {
+      title: "Transitions at every cut",
+      description: `Put the same transition on every cut between video/image clips that follow each other, and fade in at the start and out at the end (ends). Types: ${Object.entries(
+        TRANSITIONS,
+      )
+        .map(([k, l]) => `${k} = ${l}`)
+        .join("; ")}. duration is the whole transition, split across both sides of the cut.`,
+      inputSchema: {
+        type: z.enum(Object.keys(TRANSITIONS)).default("fade"),
+        duration: z.number().min(0.2).max(3).default(0.6),
+        ends: z.boolean().default(true),
+      },
+      annotations: editing,
+    },
+    (args) => edit(`加转场（${TRANSITIONS[args.type]}）`, () => addTransitions(api, args)),
+  );
+
+  server.registerTool(
+    "set_transition",
+    {
+      title: "Transition on one clip",
+      description: "Set how one video, image or text clip comes in and/or goes out. type none removes it.",
+      inputSchema: {
+        id: z.string(),
+        side: z.enum(["in", "out", "both"]).default("both"),
+        type: z.enum([...Object.keys(TRANSITIONS), "none"]),
+        duration: z.number().min(0.1).max(2).default(0.4),
+      },
+      annotations: editing,
+    },
+    (args) => edit("修改转场", () => setClipTransition(api, args)),
   );
 
   server.registerTool(

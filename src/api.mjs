@@ -20,6 +20,11 @@ import {
   setCaptionLook,
   removePauses,
   TEXT_STYLES,
+  TRANSITIONS,
+  addTransitions,
+  getBackgroundMusic,
+  removeBackgroundMusic,
+  setBackgroundMusic,
 } from "./project.mjs";
 
 async function readJson(req) {
@@ -71,6 +76,7 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
           ...(await projectSummary(api)),
           presets: Object.entries(CANVAS_PRESETS).map(([key, p]) => ({ key, ...p })),
           textStyles: Object.entries(TEXT_STYLES).map(([key, s]) => ({ key, label: s.label })),
+          transitions: Object.entries(TRANSITIONS).map(([key, label]) => ({ key, label })),
           engines: Object.entries(ENGINES).map(([key, e]) => ({ key, label: e.label, approxMB: e.approxMB })),
         });
       case "POST /fec-api/canvas": {
@@ -90,6 +96,27 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
             addText(api, { text, start: Number(start) || 0, duration: Number(duration) || 3, look: look || "title" }),
           ),
         );
+      }
+      case "GET /fec-api/music":
+        return send(res, 200, { music: await getBackgroundMusic(api) });
+      case "POST /fec-api/music": {
+        const { path, volume, duck } = await readJson(req);
+        return send(
+          res,
+          200,
+          await setBackgroundMusic(
+            api,
+            { path: path || undefined, volume: volume === undefined ? undefined : Number(volume), duck },
+            () => {},
+            (writes) => personEdit("背景音乐", writes),
+          ),
+        );
+      }
+      case "POST /fec-api/music/remove":
+        return send(res, 200, await personEdit("去掉背景音乐", () => removeBackgroundMusic(api)));
+      case "POST /fec-api/transitions": {
+        const { type, duration } = await readJson(req);
+        return send(res, 200, await personEdit("加转场", () => addTransitions(api, { type, duration: Number(duration) || 0.6 })));
       }
       case "POST /fec-api/remove-pauses": {
         const { clipId, minPause } = await readJson(req);

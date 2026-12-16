@@ -92,6 +92,15 @@ export async function fakeHyperFrames({ projectId = "demo", html = STARTER_HTML 
   };
 }
 
+/** A short music file (a chord), made with FFmpeg. */
+export async function makeTestMusic(dir, seconds = 4) {
+  const out = join(dir, "song.m4a");
+  await promisify(execFile)("ffmpeg", [
+    "-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=330:duration=${seconds}`, "-c:a", "aac", out,
+  ]);
+  return out;
+}
+
 /** A short test video with sound (testsrc + sine), made with FFmpeg. */
 export async function makeTestVideo(dir, seconds = 2) {
   const out = join(dir, "clip.mp4");

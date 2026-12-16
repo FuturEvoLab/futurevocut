@@ -32,6 +32,8 @@ The quick bar above the editor is simple mode:
 - **Import media**: videos, images and music, placed one after another from the playhead
 - **Add text**: three seconds of text at the playhead
 - **Cut pauses** (CapCut's 智能剪口播): finds the speech on your computer and cuts the pauses between, in one click; text and captions follow their words and later clips close up
+- **Background music**: pick a song and it fills the video (repeating if short), fades in and out, and dips whenever someone speaks
+- **Transitions**: fade, flash, zoom, blur, slide — on every cut in one click
 - **Text looks**: big title, variety-show outline, banner, corner label, subtitle
 - **Captions**: recognises Chinese speech on your computer and puts the captions on their own track, in 5 looks (classic, variety-show yellow, boxed, bouncy pop, soft) with position and size
 - **Canvas**: vertical 9:16 (Douyin, WeChat Channels, Kuaishou, Shorts, Reels), Xiaohongshu 3:4, square 1:1, horizontal 16:9 (Bilibili, YouTube)
@@ -84,6 +86,8 @@ Then just ask, e.g. "cut the video at 5 s, put a title over the second half, mak
 | `update_clip` · `split_clip` · `delete_clip` | Move, trim, speed, volume, text and style; split; delete |
 | `set_canvas` | Douyin / Xiaohongshu / Bilibili sizes |
 | `make_captions` · `get_captions` · `set_captions` | On-device Chinese captions; read and fix them |
+| `set_background_music` · `remove_background_music` | Music that dips under speech |
+| `add_transitions` · `set_transition` | Transitions at every cut, or on one clip |
 | `remove_pauses` | Cut the pauses between speech |
 | `set_caption_style` | Caption look, position and size |
 | `undo` | Undo the agent's own last edit |

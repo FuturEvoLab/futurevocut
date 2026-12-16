@@ -241,6 +241,32 @@ select.fec-input option { color: #111; }
 .fec-look-box .fec-look-sample span { padding: 2px 7px; border-radius: 4px; background: rgba(0, 0, 0, .62); }
 .fec-look-pop .fec-look-sample span { -webkit-text-stroke: 3px #ff3d7f; paint-order: stroke fill; text-shadow: 0 0 10px #ff3d7faa; }
 .fec-look-soft .fec-look-sample span { font-size: 14px; font-weight: 600; text-shadow: 0 1px 6px rgba(0, 0, 0, .8); }
+/* Music */
+.fec-music-now {
+  display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 8px; border: 1px solid #000;
+  background: var(--fe-inset); box-shadow: var(--fe-sunken); color: var(--fe-teal); font-size: 12px;
+}
+.fec-music-now span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fe-text); }
+.fec-music-now em { font-style: normal; color: var(--fe-text-faint); font-family: var(--fe-mono); font-size: 11px; }
+.fec-range { width: 100%; accent-color: var(--fe-amber); }
+.fec-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--fe-text-dim); cursor: pointer; }
+.fec-check input { accent-color: var(--fe-amber); width: 15px; height: 15px; }
+.fec-btn-danger { color: #ff8a96; }
+.fec-pop-row .fec-btn { flex: 1; }
+
+/* Transition swatches: two frames, drawn by how they meet */
+.fec-tr-fade .fec-look-sample, .fec-tr-flash .fec-look-sample, .fec-tr-zoom .fec-look-sample,
+.fec-tr-blur .fec-look-sample, .fec-tr-slide .fec-look-sample { position: relative; overflow: hidden; display: block; }
+.fec-look-sample i { position: absolute; top: 9px; bottom: 9px; width: 34%; border-radius: 3px; }
+.fec-look-sample i:first-child { left: 10%; background: linear-gradient(135deg, #ffb547, #c4731d); }
+.fec-look-sample i:last-child { right: 10%; background: linear-gradient(135deg, #7cf3cf, #2a8d78); }
+.fec-tr-fade i:first-child { -webkit-mask: linear-gradient(90deg, #000 40%, transparent); }
+.fec-tr-fade i:last-child { -webkit-mask: linear-gradient(270deg, #000 40%, transparent); }
+.fec-tr-flash .fec-look-sample { background: radial-gradient(circle at 50% 50%, #fff 0 12%, transparent 40%), linear-gradient(135deg, #3a4a5e, #1d2632); }
+.fec-tr-zoom i:last-child { transform: scale(1.25); }
+.fec-tr-blur i:first-child { filter: blur(3px); }
+.fec-tr-slide i:last-child { right: 2%; box-shadow: -6px 0 10px #0008; }
+
 .fec-text-looks { margin-top: 12px; }
 .fec-tlook-title .fec-look-sample span { font-size: 18px; font-weight: 900; text-shadow: 0 2px 8px #0009; }
 .fec-tlook-variety .fec-look-sample span { color: #ffe14d; font-weight: 900; -webkit-text-stroke: 3px #1a1200; paint-order: stroke fill; }
@@ -336,9 +362,18 @@ select.fec-input option { color: #111; }
 .fec-simple .dv-tab[data-tab-panel-id="variables"],
 .fec-simple .dv-tab[data-tab-panel-id="motionBlur"] { display: none !important; }
 
+@media (max-width: 1400px) {
+  .fec-tools { gap: 4px; }
+  .fec-tool { padding: 0 9px; gap: 5px; }
+}
 @media (max-width: 1280px) {
   .fec-lcd-sub { display: none; }
   .fec-status { min-width: 40px; }
+}
+/* Narrow windows: tools become icons; their names show on hover. */
+@media (max-width: 1220px) {
+  .fec-tool { font-size: 0; gap: 0; padding: 0 10px; }
+  .fec-tool svg { width: 18px; height: 18px; }
 }
 /* Simple mode also drops the editor's header row (capture, inspector, window). */
 .fec-simple .fec-main div.h-10:has(span[aria-label="HyperFrames"]) { display: none !important; }
