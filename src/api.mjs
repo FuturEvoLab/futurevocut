@@ -9,6 +9,7 @@ import {
   createProjectApi,
   listSoundClips,
   makeChineseCaptions,
+  projectSummary,
   setCanvas,
 } from "./project.mjs";
 
@@ -41,6 +42,7 @@ export function createOwnApi({ upstreamPort, projectId, projectDir }) {
       case "GET /fec-api/project":
         return send(res, 200, {
           projectId,
+          ...(await projectSummary(api)),
           presets: Object.entries(CANVAS_PRESETS).map(([key, p]) => ({ key, ...p })),
           engines: Object.entries(ENGINES).map(([key, e]) => ({ key, label: e.label, approxMB: e.approxMB })),
         });

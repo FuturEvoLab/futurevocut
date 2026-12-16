@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveLang, savedLang, startTranslation, stopTranslation, type Lang } from "./i18n";
-import { QuickBar } from "./toolbar";
+import { Deck } from "./toolbar";
 
 const MODE_KEY = "fec-mode";
 
-/** FuturEvoCut's frame around the HyperFrames editor: our name, quick bar, language switch, credit. */
+/** FuturEvoCut's frame around the HyperFrames editor: the deck on top, the editor below. */
 export function FecShell({ children }: { children: ReactNode }) {
   const mainRef = useRef<HTMLElement>(null);
   const [lang, setLang] = useState<Lang>(savedLang);
@@ -19,40 +19,19 @@ export function FecShell({ children }: { children: ReactNode }) {
     return () => stopTranslation(root);
   }, [lang]);
 
-  const toggleLang = () => {
-    const next: Lang = lang === "zh" ? "en" : "zh";
+  const changeLang = (next: Lang) => {
     saveLang(next);
     setLang(next);
   };
 
-  const toggleSimple = () => {
-    const next = !simple;
-    localStorage.setItem(MODE_KEY, next ? "simple" : "pro");
-    setSimple(next);
+  const changeMode = (nextSimple: boolean) => {
+    localStorage.setItem(MODE_KEY, nextSimple ? "simple" : "pro");
+    setSimple(nextSimple);
   };
 
   return (
     <div className={`fec-root ${simple ? "fec-simple" : "fec-pro"}`}>
-      <header className="fec-bar">
-        <span className="fec-brand">
-          <img src="/fec-favicon.svg" alt="" width={18} height={18} />
-          FuturEvoCut
-        </span>
-        <span className="fec-tag">
-          {lang === "zh" ? "开源剪映平替 · 人和 AI 一起剪" : "Open-source CapCut alternative · edit with AI"}
-        </span>
-        <span className="fec-spacer" />
-        <button className="fec-lang" type="button" onClick={toggleLang} title="中文 / English">
-          {lang === "zh" ? "English" : "中文"}
-        </button>
-        <a className="fec-credit" href="https://github.com/heygen-com/hyperframes" target="_blank" rel="noreferrer">
-          {lang === "zh" ? "基于 HyperFrames 构建" : "Built on HyperFrames"}
-        </a>
-        <a className="fec-credit" href="https://github.com/FuturEvoLab/futurevocut" target="_blank" rel="noreferrer">
-          GitHub
-        </a>
-      </header>
-      <QuickBar simple={simple} onToggleSimple={toggleSimple} />
+      <Deck lang={lang} onLang={changeLang} simple={simple} onMode={changeMode} />
       <main className="fec-main" ref={mainRef}>
         {children}
       </main>

@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/fec-favicon.svg" />
     <title>FuturEvoCut</title>
+    <meta name="theme-color" content="#09090b" />
     <script>
-      // Before first paint: the theme the toggle saved, else light (same rule as HyperFrames Studio).
+      // FuturEvoCut is always dark: tell the editor so its own theme matches.
       try {
-        if (JSON.parse(localStorage.getItem("hf-studio-ui-preferences") || "{}").theme !== "dark")
-          document.documentElement.dataset.theme = "paper";
-      } catch (e) {
-        document.documentElement.dataset.theme = "paper";
-      }
+        var prefs = JSON.parse(localStorage.getItem("hf-studio-ui-preferences") || "{}");
+        prefs.theme = "dark";
+        localStorage.setItem("hf-studio-ui-preferences", JSON.stringify(prefs));
+      } catch (e) {}
       // Runtime opt-out as well as the build-time one.
       try { localStorage.setItem("hyperframes-studio:telemetryDisabled", "1"); } catch (e) {}
     </script>

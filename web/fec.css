@@ -1,21 +1,271 @@
-html, body, #root { height: 100%; margin: 0; }
-.fec-root { display: flex; flex-direction: column; height: 100%; }
-.fec-bar {
-  display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 12px; flex: none;
-  background: #0e0f13; color: #e8e8ea; font: 12px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+/* FuturEvoCut look: the FuturEvo studio-hardware style (dark chassis, warm text, amber
+   accents, inset readouts), shared with FuturEvo Echo. The HyperFrames editor is
+   restyled through its own design tokens, so no editor code changes. */
+
+:root {
+  --fe-bg: #09090b;
+  --fe-bg-elev: #141519;
+  --fe-chassis: #1b1d22;
+  --fe-plate: #202329;
+  --fe-plate-2: #171a1f;
+  --fe-inset: #050506;
+  --fe-line: #2a2d34;
+  --fe-line-strong: #3b3f48;
+  --fe-edge: #ffffff12;
+  --fe-text: #e9e5db;
+  --fe-text-dim: #a19d93;
+  --fe-text-faint: #6a685f;
+  --fe-amber: #ffb547;
+  --fe-amber-hi: #ffd79a;
+  --fe-amber-dim: #7a5418;
+  --fe-amber-glow: #ffb54773;
+  --fe-teal: #7cf3cf;
+  --fe-ok: #3ddc97;
+  --fe-danger: #ff4a5c;
+  --fe-sans: Inter, "SF Pro Text", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", system-ui, sans-serif;
+  --fe-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --fe-noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .04 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  --fe-raised: inset 0 1px 0 #ffffff12, inset 0 -1px 0 #00000080, 0 2px 0 #000, 0 3px 6px #00000066;
+  --fe-sunken: inset 0 1px 4px #000000e6, 0 1px 0 #ffffff12;
 }
-.fec-brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; letter-spacing: .2px; }
-.fec-tag { color: #9a9ca3; }
-.fec-spacer { flex: 1; }
-.fec-credit { color: #9a9ca3; text-decoration: none; }
-.fec-credit:hover { color: #fff; }
+
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--fe-noise), radial-gradient(1200px 520px at 50% -8%, #1c1e24, transparent 65%), var(--fe-bg);
+  color: var(--fe-text);
+  font-family: var(--fe-sans);
+}
+::selection { background: #ffb54755; }
+
+.fec-root { display: flex; flex-direction: column; height: 100%; }
 /* The editor fills the rest; its own layout assumes the whole viewport, so give it a positioned box. */
 .fec-main { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.fec-lang {
-  border: 1px solid #34363d; background: transparent; color: #e8e8ea; border-radius: 6px;
-  height: 22px; padding: 0 8px; font: inherit; cursor: pointer;
+
+/* ── The deck ─────────────────────────────────────────────────────────────── */
+.fec-deck {
+  position: relative; z-index: 60; flex: none;
+  display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 14px;
+  background:
+    repeating-linear-gradient(90deg, #ffffff04 0 1px, transparent 1px 2px),
+    linear-gradient(#1f2127, #1b1d22 30%, #15171b);
+  box-shadow: inset 0 1px 0 #ffffff12, inset 0 -1px 0 #000, 0 8px 24px #00000073;
+  color: var(--fe-text); font: 13px/1 var(--fe-sans);
 }
-.fec-lang:hover { background: #22242a; }
+.fec-deck button, .fec-deck select, .fec-deck input { font-family: inherit; }
+
+.fec-brand {
+  display: inline-flex; align-items: center; gap: 9px; padding-right: 4px;
+  color: var(--fe-text); text-decoration: none; font-size: 15px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap;
+}
+.fec-brand em { font-style: normal; color: var(--fe-amber); }
+
+/* LCD readout: project length, name and canvas. */
+.fec-lcd {
+  display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 10px;
+  height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid #000;
+  background: linear-gradient(#0b0c0e, #050506);
+  box-shadow: var(--fe-sunken);
+  background-image: repeating-linear-gradient(0deg, #ffffff05 0 1px, transparent 1px 3px), linear-gradient(#0b0c0e, #050506);
+}
+.fec-lcd-main {
+  font: 600 22px/1 var(--fe-mono); letter-spacing: 1px; color: var(--fe-amber);
+  text-shadow: 0 0 10px var(--fe-amber-glow), 0 0 2px #ffb547aa; font-variant-numeric: tabular-nums;
+}
+.fec-lcd-sub {
+  display: flex; flex-direction: column; gap: 4px;
+  font: 10px/1 var(--fe-mono); letter-spacing: .6px; color: var(--fe-text-faint); white-space: nowrap;
+}
+.fec-lcd-sub b {
+  max-width: 120px; overflow: hidden; text-overflow: ellipsis;
+  font-weight: 600; color: var(--fe-text-dim); text-transform: uppercase; letter-spacing: 1.2px;
+}
+
+.fec-sep { width: 1px; height: 28px; background: #000; box-shadow: 1px 0 0 #ffffff0d; margin: 0 2px; }
+
+/* Tool buttons: raised keys, like the deck buttons on Echo. */
+.fec-tools { display: flex; align-items: center; gap: 6px; }
+.fec-tool {
+  position: relative; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px;
+  border: 1px solid #0a0b0d; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  background: linear-gradient(#2b2f37, #1b1e24); color: var(--fe-text);
+  box-shadow: var(--fe-raised); font-size: 13px; font-weight: 500;
+  transition: color .15s, filter .15s, transform .05s;
+}
+.fec-tool svg { color: var(--fe-amber); flex: none; }
+.fec-tool:hover:not(:disabled) { filter: brightness(1.12); }
+.fec-tool:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 1px 0 #ffffff0d, 0 1px 0 #000; }
+.fec-tool.is-on { background: linear-gradient(#1b1e24, #23262d); box-shadow: inset 0 1px 3px #000c, 0 1px 0 #ffffff0d; color: var(--fe-amber-hi); }
+.fec-tool:disabled, .fec-tool.is-disabled { opacity: .45; cursor: default; }
+.fec-tool-select select {
+  position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer;
+}
+.fec-tool-select::after {
+  content: ""; width: 10px; height: 10px; margin-left: 2px; opacity: .8;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a19d93' stroke-width='2.4'><path d='m6 9 6 6 6-6'/></svg>") center / contain no-repeat;
+}
+.fec-tool-select select option { color: #111; }
+
+/* Status: a lamp and a line of text. */
+.fec-status {
+  flex: 1; min-width: 80px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  font-size: 12px; color: var(--fe-text-dim); overflow: hidden;
+}
+.fec-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fec-led {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--fe-amber-dim); box-shadow: inset 0 1px 1px #0008;
+}
+.fec-status.is-busy .fec-led { background: var(--fe-amber); box-shadow: 0 0 8px var(--fe-amber-glow); animation: fec-pulse 1s ease-in-out infinite; }
+.fec-status.is-busy { color: var(--fe-amber-hi); }
+.fec-status.is-ok .fec-led { background: var(--fe-ok); box-shadow: 0 0 8px #3ddc9780; }
+.fec-status.is-ok { color: var(--fe-text); }
+.fec-status.is-error .fec-led { background: var(--fe-danger); box-shadow: 0 0 8px #ff4a5c80; }
+.fec-status.is-error { color: #ff9aa5; }
+@keyframes fec-pulse { 50% { opacity: .35; } }
+
+/* Segmented switch in an inset tray. */
+.fec-seg {
+  display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; border: 1px solid #000;
+  background: var(--fe-inset); box-shadow: var(--fe-sunken);
+}
+.fec-seg button {
+  height: 26px; padding: 0 10px; border: 0; border-radius: 6px; cursor: pointer;
+  background: transparent; color: var(--fe-text-dim); font-size: 12px;
+}
+.fec-seg button:hover { color: var(--fe-text); }
+.fec-seg button.is-on { background: #ffffff14; color: var(--fe-text); box-shadow: inset 0 1px 0 #ffffff0d; }
+
+/* Inputs: recessed, like Echo's. */
+.fec-input {
+  height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #000; outline: none;
+  background: var(--fe-inset); color: var(--fe-text); font-size: 13px;
+  box-shadow: inset 0 1px 4px #000000e6, 0 1px 0 #ffffff12;
+}
+.fec-input:focus { box-shadow: inset 0 1px 4px #000000e6, 0 0 0 1px var(--fe-amber-dim), 0 0 12px #ffb54726; }
+select.fec-input {
+  appearance: none; padding-right: 28px; cursor: pointer;
+  background: var(--fe-inset) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a19d93' stroke-width='2'><path d='m6 9 6 6 6-6'/></svg>") right 9px center no-repeat;
+}
+select.fec-input option { color: #111; }
+.fec-lang { height: 30px; font-size: 12px; }
+
+/* Buttons. */
+.fec-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 14px;
+  border: 1px solid #0a0b0d; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  background: linear-gradient(#2b2f37, #1b1e24); color: var(--fe-text); font-size: 13px; font-weight: 500;
+  box-shadow: var(--fe-raised);
+}
+.fec-btn-primary {
+  background: linear-gradient(#3a2f18, #221a0c); color: var(--fe-amber-hi);
+  box-shadow: inset 0 1px 0 #ffd89a40, inset 0 -1px 0 #00000080, 0 2px 0 #000, 0 0 18px #ffb54740;
+}
+.fec-btn-primary:hover:not(:disabled) { filter: brightness(1.18); }
+.fec-btn-primary:active:not(:disabled) { transform: translateY(1px); }
+.fec-btn:disabled { opacity: .45; cursor: default; }
+.fec-btn-block { width: 100%; }
+.fec-export { height: 36px; padding: 0 16px; font-weight: 600; }
+
+/* Popovers: a small plate dropping from the deck. */
+.fec-pop-wrap { position: relative; }
+.fec-pop {
+  position: absolute; top: 44px; left: 0; z-index: 80; display: flex; flex-direction: column; gap: 10px;
+  width: 320px; padding: 14px; border-radius: 12px; border: 1px solid #000;
+  background: linear-gradient(#30343c, #15171b 40%, #0e0f12);
+  box-shadow: inset 0 1px 0 #ffffff12, inset 0 -1px 0 #000000b3, 0 18px 40px #000000b3;
+  animation: fec-drop .14s ease-out;
+}
+.fec-pop-wide { width: 380px; }
+@keyframes fec-drop { from { opacity: 0; transform: translateY(-4px); } }
+.fec-pop-title {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 11px; font-weight: 600; letter-spacing: 2px; color: var(--fe-text-dim); text-shadow: 0 1px 0 #000;
+}
+.fec-pop-title::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--fe-amber); box-shadow: 0 0 8px var(--fe-amber-glow);
+}
+.fec-pop-row { display: flex; gap: 8px; }
+.fec-pop-row .fec-input { flex: 1; min-width: 0; }
+.fec-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--fe-text-dim); }
+.fec-note { margin: 0; font-size: 12px; line-height: 1.6; color: var(--fe-text-faint); }
+.fec-chip {
+  display: inline-block; margin-right: 6px; padding: 2px 6px; border-radius: 4px; border: 1px solid #000; vertical-align: 1px;
+  background: var(--fe-inset); color: var(--fe-teal); font: 600 10px/1.2 var(--fe-mono); letter-spacing: .5px;
+  box-shadow: inset 0 1px 3px #000000e6, 0 1px 0 #ffffff12;
+}
+
+/* ── The HyperFrames editor, reskinned through its tokens ─────────────────── */
+:root:root, :root:root[data-theme] {
+  color-scheme: dark;
+  --font-sans: var(--fe-sans);
+  --font-mono: var(--fe-mono);
+  --color-bg-0: #111216;
+  --color-surface: #191b20;
+  --color-input: var(--fe-inset);
+  --color-text-0: var(--fe-text);
+  --color-text-2: #cfcabf;
+  --color-text-muted: var(--fe-text-dim);
+  --color-accent: var(--fe-amber);
+  --color-accent-ink: var(--fe-amber-hi);
+  --color-accent-hover: #ffc56b;
+  --color-on-accent: #1a1206;
+  --color-border: #ffffff0f;
+  --color-border-strong: #ffffff1c;
+  --color-danger: var(--fe-danger);
+  --color-media: var(--fe-teal);
+  --color-selection: var(--fe-amber);
+  --color-container: var(--fe-amber);
+  --color-playhead: var(--fe-amber);
+  --color-raised: #23262d;
+  --color-text-off: var(--fe-text-faint);
+  --hf-dc-card-fg: var(--fe-text);
+  --timeline-shell-bg: #0f1013;
+  --timeline-gutter-bg: #121418;
+  --timeline-row-bg: #16181d;
+  --timeline-row-border: #000;
+  --timeline-clip-bg: #ffffff14;
+  --timeline-clip-bg-hover: #ffffff1f;
+  --timeline-clip-border: #ffffff26;
+}
+
+/* The editor's own header: keep its tools (capture, inspector, window), drop its
+   project title, which the deck's readout already shows. */
+.fec-main div:has(> span[aria-label="HyperFrames"]) { display: none !important; }
+.fec-main div.h-10:has(span[aria-label="HyperFrames"]) {
+  justify-content: flex-end; height: 36px; margin: -2px 0 6px; padding: 0 2px;
+  background: transparent !important; border: 0 !important;
+}
+
+/* Space between the editor's panels, so each reads as its own plate. */
+.fec-main { padding: 8px; background: transparent; }
+.fec-main > * { border-radius: 12px; }
+.fec-main .dv-dockview, .fec-main .dv-split-view-container { background: transparent !important; }
+.fec-main .dv-groupview {
+  border-radius: 12px; overflow: hidden; border: 1px solid #000;
+  background: linear-gradient(#202329, #15171b 120px, #111216) !important;
+  box-shadow: inset 0 1px 0 #ffffff12, inset 0 -1px 0 #000000b3, 0 10px 24px #00000059;
+}
+.fec-main .dv-tabs-and-actions-container {
+  background: transparent !important; border-bottom: 1px solid #000; box-shadow: 0 1px 0 #ffffff0a;
+}
+.fec-main .dv-tab {
+  font-size: 12px; letter-spacing: .5px; color: var(--fe-text-dim) !important; background: transparent !important;
+}
+.fec-main .dv-tab.dv-active-tab { color: var(--fe-text) !important; }
+.fec-main .dv-tab.dv-active-tab::after {
+  content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 2px;
+  background: var(--fe-amber); box-shadow: 0 0 8px var(--fe-amber-glow);
+}
+.fec-main .dv-sash { background: transparent !important; }
+/* The preview stage: a recessed screen. */
+.fec-main .dv-groupview:has(.dv-tab[data-tab-panel-id="preview"]) .dv-content-container {
+  background: radial-gradient(140% 110% at 50% -10%, #11151a 0%, #07090b 60%, #050607 100%);
+  box-shadow: inset 0 0 0 1px #000, inset 0 6px 40px #000000f2;
+}
+
+/* Our deck has the export button; drop the editor's duplicate (still clickable from the deck). */
+.fec-main [data-testid="header-export"] { display: none !important; }
 
 /* HyperFrames' own logo and its prompts to install HeyGen's desktop app:
    FuturEvoCut is not HyperFrames and does not advertise HeyGen's products. */
@@ -25,51 +275,15 @@ html, body, #root { height: 100%; margin: 0; }
 [data-testid="empty-inspector-desktop-options"],
 [data-testid="catalog-desktop-upsell"] { display: none !important; }
 
-/* ── Quick bar ─────────────────────────────────────────────────────────────── */
-.fec-quick {
-  display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; flex: none;
-  background: #16171c; border-bottom: 1px solid #262830; color: #e8e8ea;
-  font: 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; position: relative; z-index: 50;
-}
-.fec-q {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
-  border: 1px solid #30323a; border-radius: 7px; background: #1f2128; color: #e8e8ea;
-  font: inherit; cursor: pointer; white-space: nowrap;
-}
-.fec-q:hover:not(:disabled) { background: #2a2d36; border-color: #3d404a; }
-.fec-q:disabled { opacity: .45; cursor: default; }
-.fec-q-icon { display: inline-grid; place-items: center; width: 16px; font-weight: 800; color: #ff7a59; }
-.fec-select select {
-  background: transparent; color: inherit; border: none; font: inherit; cursor: pointer; outline: none;
-}
-.fec-select select option { color: #111; }
-.fec-export { background: #ff5a36; border-color: #ff5a36; color: #fff; font-weight: 700; }
-.fec-export:hover:not(:disabled) { background: #ff6e4f; border-color: #ff6e4f; }
-.fec-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; color: #9a9ca3; }
-.fec-status.fec-ok { color: #6fd39a; }
-.fec-status.fec-error { color: #ff8a7a; }
-.fec-mode { border: none; background: transparent; color: #9a9ca3; font: inherit; cursor: pointer; }
-.fec-mode:hover { color: #fff; }
-.fec-pop-wrap { position: relative; }
-.fec-pop {
-  position: absolute; top: 34px; left: 0; display: flex; gap: 6px; padding: 10px; min-width: 280px;
-  background: #1f2128; border: 1px solid #3a3d47; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.45);
-}
-.fec-pop-col { flex-direction: column; min-width: 340px; }
-.fec-pop label { display: flex; flex-direction: column; gap: 4px; color: #b7b9c0; font-size: 12px; }
-.fec-pop input, .fec-pop select {
-  flex: 1; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid #3a3d47;
-  background: #121318; color: #fff; font: inherit; font-size: 13px;
-}
-.fec-primary {
-  height: 30px; padding: 0 14px; border: none; border-radius: 6px; background: #ff5a36; color: #fff;
-  font: inherit; font-weight: 700; cursor: pointer;
-}
-.fec-muted { color: #8b8d94; font-size: 12px; line-height: 1.5; }
-
 /* Simple mode: hide the panels a first-time editor does not need. */
 .fec-simple .dv-tab[data-tab-panel-id="code"],
 .fec-simple .dv-tab[data-tab-panel-id="catalog"],
 .fec-simple .dv-tab[data-tab-panel-id="variables"],
 .fec-simple .dv-tab[data-tab-panel-id="motionBlur"] { display: none !important; }
-.fec-select select { max-width: 132px; text-overflow: ellipsis; }
+
+@media (max-width: 1280px) {
+  .fec-lcd-sub { display: none; }
+  .fec-status { min-width: 40px; }
+}
+/* Simple mode also drops the editor's header row (capture, inspector, window). */
+.fec-simple .fec-main div.h-10:has(span[aria-label="HyperFrames"]) { display: none !important; }

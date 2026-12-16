@@ -35,7 +35,7 @@ The quick bar above the editor is simple mode:
 - **Canvas**: vertical 9:16 (Douyin, WeChat Channels, Kuaishou, Shorts, Reels), Xiaohongshu 3:4, square 1:1, horizontal 16:9 (Bilibili, YouTube)
 - **Export**: MP4
 
-"Pro mode" on the right brings back the code, catalog, variables and blur panels.
+The Simple / Pro switch on the right brings back the code, catalog, variables and blur panels.
 
 ### Speech models for captions
 

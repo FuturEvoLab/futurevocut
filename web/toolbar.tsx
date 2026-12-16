@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState } from "react";
+import type { Lang } from "./i18n";
+import { IconCanvas, IconCaptions, IconExport, IconImport, IconText, LogoMark } from "./icons";
 
-// FuturEvoCut's CapCut-style quick bar: import media, add text, captions, canvas size, export.
-// The buttons call FuturEvoCut's own /fec-api/ endpoints; the editor below picks up the
-// changed project files by itself.
+// FuturEvoCut's deck: brand, project readout, the CapCut-style quick actions (import media,
+// add text, captions, canvas size, export), status, mode and language. The buttons call
+// FuturEvoCut's own /fec-api/ endpoints; the editor below picks up the changed files by itself.
 
 type Preset = { key: string; label: string; width: number; height: number };
 type Engine = { key: string; label: string; approxMB: number };
-type ProjectInfo = { projectId: string; presets: Preset[]; engines: Engine[] };
+type ProjectInfo = {
+  projectId: string;
+  width: number;
+  height: number;
+  duration: number;
+  presets: Preset[];
+  engines: Engine[];
+};
 type SoundClip = { id: string; src: string; kind: string };
 type Job = { id: string; status: "running" | "done" | "failed"; message: string; error: string | null };
+type Tone = "idle" | "busy" | "ok" | "error";
 
 async function fecApi<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/fec-api/${path}`, {
@@ -28,25 +38,57 @@ function playhead(): number {
   return Number.isFinite(t) ? t : 0;
 }
 
+function clock(seconds: number) {
+  const s = Math.max(0, Math.floor(seconds + 0.001));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function ratio(w: number, h: number) {
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  const g = gcd(w, h) || 1;
+  return `${w / g}:${h / g}`;
+}
+
 const ENGINE_KEY = "fec-caption-engine";
 
-export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggleSimple: () => void }) {
+type DeckProps = { lang: Lang; onLang: (l: Lang) => void; simple: boolean; onMode: (simple: boolean) => void };
+
+export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
-  const [status, setStatus] = useState<{ text: string; tone: "info" | "ok" | "error" } | null>(null);
+  const [status, setStatus] = useState<{ text: string; tone: Tone }>({ text: "就绪", tone: "idle" });
   const [busy, setBusy] = useState(false);
-  const [textOpen, setTextOpen] = useState(false);
+  const [open, setOpen] = useState<"text" | "captions" | null>(null);
   const [textValue, setTextValue] = useState("");
-  const [captionOpen, setCaptionOpen] = useState(false);
   const [clips, setClips] = useState<SoundClip[]>([]);
   const [clipId, setClipId] = useState("");
   const [engine, setEngine] = useState(() => localStorage.getItem(ENGINE_KEY) ?? "whisper");
   const fileInput = useRef<HTMLInputElement>(null);
+  const deckRef = useRef<HTMLElement>(null);
 
+  const refresh = () =>
+    fecApi<ProjectInfo>("project").then(setInfo, (e) => say(String((e as Error).message), "error"));
   useEffect(() => {
-    fecApi<ProjectInfo>("project").then(setInfo, (e) => setStatus({ text: String(e.message), tone: "error" }));
+    refresh();
   }, []);
 
-  const say = (text: string, tone: "info" | "ok" | "error" = "info") => setStatus({ text, tone });
+  // Close the popovers on an outside click or Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as Element).closest(".fec-pop-wrap")) setOpen(null);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  function say(text: string, tone: Tone = "busy") {
+    setStatus({ text, tone });
+  }
 
   async function run(label: string, work: () => Promise<string>) {
     if (busy) return;
@@ -58,6 +100,7 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
       say(`${label}失败：${(e as Error).message}`, "error");
     } finally {
       setBusy(false);
+      refresh();
     }
   }
 
@@ -65,7 +108,6 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
     if (!files?.length || !info) return;
     await run("导入素材", async () => {
       let start = playhead();
-      const added: string[] = [];
       for (const file of Array.from(files)) {
         say(`上传「${file.name}」…`);
         const form = new FormData();
@@ -79,9 +121,8 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
         const clip = await fecApi<{ start: number; duration: number }>("media", { path: upJson.files[0], start });
         // Several files go one after another, like CapCut's main track.
         start = clip.start + clip.duration;
-        added.push(file.name);
       }
-      return `已导入 ${added.length} 个素材`;
+      return `已导入 ${files.length} 个素材`;
     });
     if (fileInput.current) fileInput.current.value = "";
   }
@@ -89,16 +130,17 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
   async function addText() {
     const text = textValue.trim();
     if (!text) return;
-    setTextOpen(false);
+    setOpen(null);
     setTextValue("");
     await run("加文字", async () => {
       await fecApi("text", { text, start: playhead(), duration: 3 });
-      return "已添加文字（3 秒），可以在右侧「设计」里改样式";
+      return "已添加文字（3 秒），可在右侧「设计」里改样式";
     });
   }
 
   async function openCaptions() {
-    setCaptionOpen((v) => !v);
+    if (open === "captions") return setOpen(null);
+    setOpen("captions");
     try {
       const { clips: list } = await fecApi<{ clips: SoundClip[] }>("sound-clips");
       setClips(list);
@@ -109,12 +151,9 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
   }
 
   async function makeCaptions() {
-    setCaptionOpen(false);
+    setOpen(null);
     localStorage.setItem(ENGINE_KEY, engine);
-    if (busy) return;
-    setBusy(true);
-    say("生成字幕…");
-    try {
+    await run("生成字幕", async () => {
       let job = await fecApi<Job>("captions", { clipId, engine });
       while (job.status === "running") {
         say(job.message);
@@ -122,18 +161,14 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
         job = await fecApi<Job>(`jobs/${job.id}`);
       }
       if (job.status === "failed") throw new Error(job.error ?? "未知错误");
-      say(`${job.message}，在时间轴的字幕轨上`, "ok");
-    } catch (e) {
-      say(`生成字幕失败：${(e as Error).message}`, "error");
-    } finally {
-      setBusy(false);
-    }
+      return `${job.message}，在时间轴的字幕轨上`;
+    });
   }
 
   async function setCanvas(preset: string) {
     if (!preset) return;
     await run("修改画布", async () => {
-      const r = await fecApi<{ width: number; height: number; label: string }>("canvas", { preset });
+      const r = await fecApi<{ width: number; height: number }>("canvas", { preset });
       return `画布已改为 ${r.width}×${r.height}`;
     });
   }
@@ -144,8 +179,32 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
     else say("找不到导出按钮", "error");
   }
 
+  const zh = lang === "zh";
+  const disabled = busy || !info;
+
   return (
-    <div className="fec-quick" data-fec-no-translate>
+    <header className="fec-deck" ref={deckRef} data-fec-no-translate>
+      <a className="fec-brand" href="https://github.com/FuturEvoLab/futurevocut" target="_blank" rel="noreferrer">
+        <LogoMark size={22} />
+        <span>
+          FuturEvo <em>Cut</em>
+        </span>
+      </a>
+
+      <div className="fec-lcd" title={info ? `${info.width}×${info.height}` : undefined}>
+        <span className="fec-lcd-main">{info ? clock(info.duration) : "--:--"}</span>
+        <span className="fec-lcd-sub">
+          <b>{info?.projectId ?? "…"}</b>
+          {info && (
+            <>
+              {info.width}×{info.height} · {ratio(info.width, info.height)}
+            </>
+          )}
+        </span>
+      </div>
+
+      <span className="fec-sep" />
+
       <input
         ref={fileInput}
         type="file"
@@ -154,91 +213,124 @@ export function QuickBar({ simple, onToggleSimple }: { simple: boolean; onToggle
         hidden
         onChange={(e) => importFiles(e.target.files)}
       />
-      <button className="fec-q" disabled={busy || !info} onClick={() => fileInput.current?.click()}>
-        <span className="fec-q-icon">＋</span>导入素材
-      </button>
-
-      <div className="fec-pop-wrap">
-        <button className="fec-q" disabled={busy || !info} onClick={() => setTextOpen((v) => !v)}>
-          <span className="fec-q-icon">T</span>加文字
+      <nav className="fec-tools">
+        <button className="fec-tool" disabled={disabled} onClick={() => fileInput.current?.click()}>
+          <IconImport />
+          {zh ? "导入素材" : "Import"}
         </button>
-        {textOpen && (
-          <div className="fec-pop">
-            <input
-              autoFocus
-              placeholder="输入要显示的文字"
-              value={textValue}
-              onChange={(e) => setTextValue(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && addText()}
-            />
-            <button className="fec-primary" onClick={addText}>
-              添加
-            </button>
-          </div>
-        )}
-      </div>
 
-      <div className="fec-pop-wrap">
-        <button className="fec-q" disabled={busy || !info} onClick={openCaptions}>
-          <span className="fec-q-icon">字</span>生成字幕
-        </button>
-        {captionOpen && (
-          <div className="fec-pop fec-pop-col">
-            {clips.length === 0 ? (
-              <span className="fec-muted">时间轴上还没有带声音的视频或音频，先导入素材</span>
-            ) : (
-              <>
-                <label>
-                  识别哪段声音
-                  <select value={clipId} onChange={(e) => setClipId(e.target.value)}>
-                    {clips.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.src.split("/").pop()}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  识别引擎
-                  <select value={engine} onChange={(e) => setEngine(e.target.value)}>
-                    {info?.engines.map((en) => (
-                      <option key={en.key} value={en.key}>
-                        {en.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <span className="fec-muted">在你的电脑上识别，素材不会上传。第一次使用会下载语音模型。</span>
-                <button className="fec-primary" onClick={makeCaptions}>
-                  开始识别
+        <div className="fec-pop-wrap">
+          <button
+            className={`fec-tool${open === "text" ? " is-on" : ""}`}
+            disabled={disabled}
+            onClick={() => setOpen(open === "text" ? null : "text")}
+          >
+            <IconText />
+            {zh ? "加文字" : "Text"}
+          </button>
+          {open === "text" && (
+            <div className="fec-pop">
+              <div className="fec-pop-title">{zh ? "在播放头处加文字" : "Text at the playhead"}</div>
+              <div className="fec-pop-row">
+                <input
+                  className="fec-input"
+                  autoFocus
+                  placeholder={zh ? "输入要显示的文字" : "Type the text to show"}
+                  value={textValue}
+                  onChange={(e) => setTextValue(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && addText()}
+                />
+                <button className="fec-btn fec-btn-primary" onClick={addText}>
+                  {zh ? "添加" : "Add"}
                 </button>
-              </>
-            )}
-          </div>
-        )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="fec-pop-wrap">
+          <button className={`fec-tool${open === "captions" ? " is-on" : ""}`} disabled={disabled} onClick={openCaptions}>
+            <IconCaptions />
+            {zh ? "生成字幕" : "Captions"}
+          </button>
+          {open === "captions" && (
+            <div className="fec-pop fec-pop-wide">
+              <div className="fec-pop-title">{zh ? "中文语音转字幕" : "Chinese speech to captions"}</div>
+              {clips.length === 0 ? (
+                <p className="fec-note">时间轴上还没有带声音的视频或音频，先导入素材。</p>
+              ) : (
+                <>
+                  <label className="fec-field">
+                    <span>识别哪段声音</span>
+                    <select className="fec-input" value={clipId} onChange={(e) => setClipId(e.target.value)}>
+                      {clips.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.src.split("/").pop()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="fec-field">
+                    <span>识别引擎</span>
+                    <select className="fec-input" value={engine} onChange={(e) => setEngine(e.target.value)}>
+                      {info?.engines.map((en) => (
+                        <option key={en.key} value={en.key}>
+                          {en.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="fec-note">
+                    <span className="fec-chip">LOCAL</span>
+                    在你的电脑上识别，素材不会上传。第一次使用会下载语音模型。
+                  </p>
+                  <button className="fec-btn fec-btn-primary fec-btn-block" onClick={makeCaptions}>
+                    开始识别
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <label className={`fec-tool fec-tool-select${disabled ? " is-disabled" : ""}`}>
+          <IconCanvas />
+          {zh ? "画布" : "Canvas"}
+          <select value="" disabled={disabled} onChange={(e) => setCanvas(e.target.value)} aria-label="画布尺寸">
+            <option value="">{zh ? "选择尺寸…" : "Choose size…"}</option>
+            {info?.presets.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </nav>
+
+      <div className={`fec-status is-${status.tone}`} role="status" title={status.text}>
+        <i className="fec-led" />
+        <span>{status.text}</span>
       </div>
 
-      <label className="fec-q fec-select">
-        画布
-        <select value="" disabled={busy || !info} onChange={(e) => setCanvas(e.target.value)}>
-          <option value="">选择尺寸…</option>
-          {info?.presets.map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="fec-seg" role="group" aria-label={zh ? "界面模式" : "Mode"}>
+        <button className={simple ? "is-on" : ""} onClick={() => onMode(true)} title="只显示常用功能">
+          {zh ? "简易" : "Simple"}
+        </button>
+        <button className={simple ? "" : "is-on"} onClick={() => onMode(false)} title="显示代码、模板库、变量等高级面板">
+          {zh ? "专业" : "Pro"}
+        </button>
+      </div>
 
-      <button className="fec-q fec-export" disabled={!info} onClick={exportVideo}>
-        导出视频
+      <select className="fec-input fec-lang" value={lang} onChange={(e) => onLang(e.target.value as Lang)} aria-label="Language">
+        <option value="zh">简体中文</option>
+        <option value="en">English</option>
+      </select>
+
+      <button className="fec-btn fec-btn-primary fec-export" disabled={!info} onClick={exportVideo}>
+        <IconExport />
+        {zh ? "导出视频" : "Export"}
       </button>
 
-      <span className={`fec-status fec-${status?.tone ?? "info"}`}>{status?.text}</span>
-
-      <button className="fec-mode" onClick={onToggleSimple} title="简易模式只显示常用功能">
-        {simple ? "切到专业模式" : "切到简易模式"}
-      </button>
-    </div>
+    </header>
   );
 }

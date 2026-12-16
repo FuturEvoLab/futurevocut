@@ -171,6 +171,13 @@ function canvasSize(root) {
   return { width: num(root.getAttribute("data-width"), 1080), height: num(root.getAttribute("data-height"), 1920) };
 }
 
+/** Canvas size and length of the project, for the readout in the top bar. */
+export async function projectSummary(api) {
+  const { content } = await api.readText("index.html");
+  const root = rootOf(parseSourceDocument(content).document);
+  return { ...canvasSize(root), duration: num(root.getAttribute("data-duration")) };
+}
+
 // ── Media facts ──────────────────────────────────────────────────────────────
 export async function probeMedia(absPath) {
   try {
