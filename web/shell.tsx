@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveLang, savedLang, startTranslation, stopTranslation, type Lang } from "./i18n";
+import { QuickBar } from "./toolbar";
 
-/** FuturEvoCut's frame around the HyperFrames editor: our name, language switch, credit to HyperFrames. */
+const MODE_KEY = "fec-mode";
+
+/** FuturEvoCut's frame around the HyperFrames editor: our name, quick bar, language switch, credit. */
 export function FecShell({ children }: { children: ReactNode }) {
   const mainRef = useRef<HTMLElement>(null);
   const [lang, setLang] = useState<Lang>(savedLang);
+  const [simple, setSimple] = useState(() => localStorage.getItem(MODE_KEY) !== "pro");
 
   useEffect(() => {
     const root = mainRef.current;
@@ -15,14 +19,20 @@ export function FecShell({ children }: { children: ReactNode }) {
     return () => stopTranslation(root);
   }, [lang]);
 
-  const toggle = () => {
+  const toggleLang = () => {
     const next: Lang = lang === "zh" ? "en" : "zh";
     saveLang(next);
     setLang(next);
   };
 
+  const toggleSimple = () => {
+    const next = !simple;
+    localStorage.setItem(MODE_KEY, next ? "simple" : "pro");
+    setSimple(next);
+  };
+
   return (
-    <div className="fec-root">
+    <div className={`fec-root ${simple ? "fec-simple" : "fec-pro"}`}>
       <header className="fec-bar">
         <span className="fec-brand">
           <img src="/fec-favicon.svg" alt="" width={18} height={18} />
@@ -32,7 +42,7 @@ export function FecShell({ children }: { children: ReactNode }) {
           {lang === "zh" ? "开源剪映平替 · 人和 AI 一起剪" : "Open-source CapCut alternative · edit with AI"}
         </span>
         <span className="fec-spacer" />
-        <button className="fec-lang" type="button" onClick={toggle} title="中文 / English">
+        <button className="fec-lang" type="button" onClick={toggleLang} title="中文 / English">
           {lang === "zh" ? "English" : "中文"}
         </button>
         <a className="fec-credit" href="https://github.com/heygen-com/hyperframes" target="_blank" rel="noreferrer">
@@ -42,6 +52,7 @@ export function FecShell({ children }: { children: ReactNode }) {
           GitHub
         </a>
       </header>
+      <QuickBar simple={simple} onToggleSimple={toggleSimple} />
       <main className="fec-main" ref={mainRef}>
         {children}
       </main>

@@ -10,9 +10,9 @@ Local-first · Chinese-first · MCP built in · Built on <a href="https://github
 </p>
 
 > [!IMPORTANT]
-> **FuturEvoCut is in early development (pre-alpha).** The editor runs, opens a 9:16 project, previews and exports MP4, with a first Chinese UI. Simple mode, Chinese captions and the MCP server are next. Star or watch to follow along.
+> **FuturEvoCut is in early development (pre-alpha).** You can import media, add text, turn Chinese speech into captions on your own computer, switch between Douyin / Xiaohongshu / Bilibili canvas sizes and export MP4, all offline. The MCP server, so AI agents can edit the same project, is next. Star or watch to follow along.
 
-<p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut editor with Chinese UI, a 9:16 project open" width="860"></p>
+<p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut editor in Chinese: a vertical project with a video, a title and generated Chinese captions" width="860"></p>
 
 ## Try it
 
@@ -25,7 +25,26 @@ npm install
 npm start -- my-video
 ```
 
-This creates a 9:16 project in `my-video/` and opens the editor at http://localhost:4646. Options: `--landscape` for 16:9, `--port <n>`, `--no-open`. Switch between Chinese and English in the top bar.
+This creates an empty 9:16 project in `my-video/` and opens the editor at http://localhost:4646. Options: `--landscape` for 16:9, `--port <n>`, `--no-open`. Switch between Chinese and English in the top bar.
+
+The quick bar above the editor is simple mode:
+
+- **Import media**: videos, images and music, placed one after another from the playhead
+- **Add text**: three seconds of text at the playhead
+- **Captions**: recognises Chinese speech on your computer and puts the captions on their own track
+- **Canvas**: vertical 9:16 (Douyin, WeChat Channels, Kuaishou, Shorts, Reels), Xiaohongshu 3:4, square 1:1, horizontal 16:9 (Bilibili, YouTube)
+- **Export**: MP4
+
+"Pro mode" on the right brings back the code, catalog, variables and blur panels.
+
+### Speech models for captions
+
+Recognition runs on your computer; your footage is never uploaded. The first time you make captions, FuturEvoCut downloads a speech model to `~/.cache/futurevocut/models` (from Hugging Face, or hf-mirror.com when Hugging Face can't be reached).
+
+| Engine | Size | Chinese | License |
+|---|---|---|---|
+| Whisper small (default) | ~360 MB | Good; sometimes picks the wrong homophone | MIT |
+| SenseVoice small | ~230 MB | More accurate, ~10× faster, adds punctuation | FunASR Model License: commercial use allowed with attribution, keep the model name |
 
 ## Why
 
@@ -50,13 +69,13 @@ This creates a 9:16 project in `my-video/` and opens the editor at http://localh
 ## Roadmap
 
 - [x] **Phase 0** — HyperFrames Studio inside a FuturEvoCut shell; one-command start; 9:16 by default; first Chinese UI; analytics off
-- [ ] **Phase 1** — Simple mode (media · text · audio · captions · export), Chinese UI, 9:16 presets, Chinese speech-to-captions
+- [x] **Phase 1** — Simple mode (media · text · audio · captions · export), fuller Chinese UI, platform canvas presets, on-device Chinese speech-to-captions, fully offline preview
 - [ ] **Phase 2** — Local MCP server: people and agents edit the same project; import CapCut / JianYing drafts
 - [ ] **Phase 3** — Template library, platform publish packs, upstream contributions to HyperFrames
 
 ## Privacy
 
-FuturEvoCut runs on your computer. It turns off HyperFrames Studio's usage analytics and feedback prompts, and does not show or load HeyGen's desktop-app promotions. One known gap: new projects load the GSAP animation library from a public CDN (cdn.jsdelivr.net); bundling it locally is on the Phase 1 list.
+FuturEvoCut runs on your computer. It turns off HyperFrames Studio's usage analytics and feedback prompts, and does not show or load HeyGen's desktop-app promotions. The GSAP animation library loads from your computer, not a CDN. The only download is the speech model, the first time you make captions.
 
 ## Built on HyperFrames
 

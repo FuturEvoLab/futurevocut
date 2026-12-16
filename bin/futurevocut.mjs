@@ -3,12 +3,14 @@
 // Usage: futurevocut [project-folder] [--port 4646] [--no-open] [--landscape]
 
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFrontServer } from "../src/server.mjs";
+import { createOwnApi } from "../src/api.mjs";
+import { emptyStarterProject } from "../src/project.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, "..", "dist", "web");
@@ -82,6 +84,9 @@ if (!isProject(dir)) {
     const resolution = flag("--landscape") ? "landscape" : "portrait";
     console.log(`新建${resolution === "portrait" ? "竖屏 9:16" : "横屏 16:9"}工程：${dir}`);
     await run(["init", dir, "--resolution", resolution, "--non-interactive", "--skip-skills"]);
+    const index = join(dir, "index.html");
+    const emptied = emptyStarterProject(readFileSync(index, "utf8"));
+    if (emptied) writeFileSync(index, emptied);
   }
 }
 
@@ -133,7 +138,8 @@ preview.on("exit", (code) => {
 
 try {
   await waitFor(`http://127.0.0.1:${upstreamPort}/`, preview);
-  await startFrontServer({ webDir, upstreamPort, port });
+  const handleOwnApi = createOwnApi({ upstreamPort, projectId: basename(dir), projectDir: dir });
+  await startFrontServer({ webDir, upstreamPort, port, handleOwnApi });
 } catch (err) {
   console.error(String(err?.message ?? err));
   stop();

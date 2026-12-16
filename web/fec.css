@@ -24,3 +24,52 @@ html, body, #root { height: 100%; margin: 0; }
 [data-testid="desktop-app-card"],
 [data-testid="empty-inspector-desktop-options"],
 [data-testid="catalog-desktop-upsell"] { display: none !important; }
+
+/* ── Quick bar ─────────────────────────────────────────────────────────────── */
+.fec-quick {
+  display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; flex: none;
+  background: #16171c; border-bottom: 1px solid #262830; color: #e8e8ea;
+  font: 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; position: relative; z-index: 50;
+}
+.fec-q {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border: 1px solid #30323a; border-radius: 7px; background: #1f2128; color: #e8e8ea;
+  font: inherit; cursor: pointer; white-space: nowrap;
+}
+.fec-q:hover:not(:disabled) { background: #2a2d36; border-color: #3d404a; }
+.fec-q:disabled { opacity: .45; cursor: default; }
+.fec-q-icon { display: inline-grid; place-items: center; width: 16px; font-weight: 800; color: #ff7a59; }
+.fec-select select {
+  background: transparent; color: inherit; border: none; font: inherit; cursor: pointer; outline: none;
+}
+.fec-select select option { color: #111; }
+.fec-export { background: #ff5a36; border-color: #ff5a36; color: #fff; font-weight: 700; }
+.fec-export:hover:not(:disabled) { background: #ff6e4f; border-color: #ff6e4f; }
+.fec-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; color: #9a9ca3; }
+.fec-status.fec-ok { color: #6fd39a; }
+.fec-status.fec-error { color: #ff8a7a; }
+.fec-mode { border: none; background: transparent; color: #9a9ca3; font: inherit; cursor: pointer; }
+.fec-mode:hover { color: #fff; }
+.fec-pop-wrap { position: relative; }
+.fec-pop {
+  position: absolute; top: 34px; left: 0; display: flex; gap: 6px; padding: 10px; min-width: 280px;
+  background: #1f2128; border: 1px solid #3a3d47; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.45);
+}
+.fec-pop-col { flex-direction: column; min-width: 340px; }
+.fec-pop label { display: flex; flex-direction: column; gap: 4px; color: #b7b9c0; font-size: 12px; }
+.fec-pop input, .fec-pop select {
+  flex: 1; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid #3a3d47;
+  background: #121318; color: #fff; font: inherit; font-size: 13px;
+}
+.fec-primary {
+  height: 30px; padding: 0 14px; border: none; border-radius: 6px; background: #ff5a36; color: #fff;
+  font: inherit; font-weight: 700; cursor: pointer;
+}
+.fec-muted { color: #8b8d94; font-size: 12px; line-height: 1.5; }
+
+/* Simple mode: hide the panels a first-time editor does not need. */
+.fec-simple .dv-tab[data-tab-panel-id="code"],
+.fec-simple .dv-tab[data-tab-panel-id="catalog"],
+.fec-simple .dv-tab[data-tab-panel-id="variables"],
+.fec-simple .dv-tab[data-tab-panel-id="motionBlur"] { display: none !important; }
+.fec-select select { max-width: 132px; text-overflow: ellipsis; }

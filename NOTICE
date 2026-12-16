@@ -8,3 +8,16 @@ Apache License, Version 2.0.
 FuturEvoCut is an independent project and is not affiliated with or
 endorsed by HeyGen. HyperFrames, HeyGen, CapCut and JianYing are
 trademarks of their respective owners.
+
+Chinese captions are made on this computer with sherpa-onnx
+(https://github.com/k2-fsa/sherpa-onnx, Apache-2.0) and Silero VAD
+(https://github.com/snakers4/silero-vad, MIT). Speech models are not
+bundled; they download on first use:
+  - Whisper small (https://github.com/openai/whisper, MIT), the default
+  - SenseVoice small (https://github.com/FunAudioLLM/SenseVoice), optional,
+    under the FunASR Model License: credit the source and keep the model name
+Traditional-to-Simplified conversion uses opencc-js (MIT AND Apache-2.0).
+
+Previews load GSAP (https://gsap.com) from the copy that ships with
+HyperFrames instead of a CDN. GSAP is distributed under its own
+"Standard 'no charge' license" (https://gsap.com/standard-license).

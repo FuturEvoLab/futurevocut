@@ -10,9 +10,9 @@
 </p>
 
 > [!IMPORTANT]
-> **FuturEvoCut 还在早期开发阶段（pre-alpha）。** 编辑器已经能跑：打开 9:16 竖屏工程、预览、导出 MP4，有了第一版中文界面。简易模式、中文字幕和 MCP 服务是下一步。点 Star 或 Watch 关注进展。
+> **FuturEvoCut 还在早期开发阶段（pre-alpha）。** 已经可以：导入素材、加文字、本机识别中文语音生成字幕、切换抖音 / 小红书 / B 站画布尺寸、导出 MP4，全程离线。下一步是 MCP 服务，让 AI 助手也能剪同一个工程。点 Star 或 Watch 关注进展。
 
-<p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut 中文界面，打开了一个 9:16 竖屏工程" width="860"></p>
+<p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut 中文界面：竖屏工程里有视频、文字和自动生成的中文字幕" width="860"></p>
 
 ## 试用
 
@@ -25,7 +25,26 @@ npm install
 npm start -- my-video
 ```
 
-会在 `my-video/` 里新建一个 9:16 竖屏工程，并在 http://localhost:4646 打开编辑器。可选参数：`--landscape` 横屏 16:9、`--port <端口>`、`--no-open` 不自动打开浏览器。顶栏可以切换中文 / English。
+会在 `my-video/` 里新建一个空的 9:16 竖屏工程，并在 http://localhost:4646 打开编辑器。可选参数：`--landscape` 横屏 16:9、`--port <端口>`、`--no-open` 不自动打开浏览器。顶栏可以切换中文 / English。
+
+编辑器上方的快捷栏就是简易模式：
+
+- **导入素材**：视频、图片、音乐，按顺序接在播放头后面
+- **加文字**：在播放头位置加一段 3 秒的文字
+- **生成字幕**：在你的电脑上识别中文语音，字幕放在单独的字幕轨上
+- **画布**：竖屏 9:16（抖音 / 视频号 / 快手）、小红书 3:4、方形 1:1、横屏 16:9（B 站 / YouTube）
+- **导出视频**：导出 MP4
+
+点右边的「切到专业模式」可以显示代码、模板库、变量等高级面板。
+
+### 中文字幕用的语音模型
+
+识别在本机完成，素材不会上传。第一次生成字幕时会下载语音模型到 `~/.cache/futurevocut/models`（Hugging Face 打不开时自动改用 hf-mirror.com），之后不用再下载。
+
+| 引擎 | 大小 | 中文效果 | 许可 |
+|---|---|---|---|
+| Whisper small（默认） | 约 360 MB | 较好，偶有同音字错误 | MIT，可放心商用 |
+| SenseVoice small | 约 230 MB | 更准、快约 10 倍、自带标点 | FunASR 模型许可：可以商用，但须注明来源并保留模型名 |
 
 ## 为什么做这个
 
@@ -50,13 +69,13 @@ npm start -- my-video
 ## 路线图
 
 - [x] **阶段 0**：FuturEvoCut 外壳里跑起 HyperFrames Studio；一条命令启动；默认 9:16；第一版中文界面；关闭使用统计
-- [ ] **阶段 1**：简易模式（素材 · 文字 · 音频 · 字幕 · 导出）、中文界面、9:16 预设、中文语音转字幕
+- [x] **阶段 1**：简易模式（素材 · 文字 · 音频 · 字幕 · 导出）、更完整的中文界面、平台画布预设、本机中文语音转字幕、完全离线预览
 - [ ] **阶段 2**：本地 MCP 服务，人和 AI 改同一个工程；导入剪映 / CapCut 草稿
 - [ ] **阶段 3**：模板库、各平台发布素材包、向 HyperFrames 官方贡献代码
 
 ## 隐私
 
-FuturEvoCut 在你自己的电脑上运行。它关闭了 HyperFrames Studio 的使用统计和反馈弹窗，也不显示、不加载 HeyGen 桌面应用的推广内容。目前已知的一个例外：新工程会从公共 CDN（cdn.jsdelivr.net）加载 GSAP 动画库，改成本地打包已列入阶段 1。
+FuturEvoCut 在你自己的电脑上运行。它关闭了 HyperFrames Studio 的使用统计和反馈弹窗，也不显示、不加载 HeyGen 桌面应用的推广内容。GSAP 动画库从本地加载，不访问 CDN。唯一会联网的是第一次生成字幕时下载语音模型。
 
 ## 基于 HyperFrames 构建
 

@@ -1,0 +1,464 @@
+// FuturEvoCut's project edits: canvas size, adding media and text, Chinese captions.
+//
+// Every edit goes through HyperFrames' own file API (read with a version, write back
+// with If-Match), so an edit never overwrites a change the person made in the editor
+// in the meantime, and the editor sees the new file and refreshes. The same functions
+// will back the MCP server in Phase 2.
+
+import { execFile } from "node:child_process";
+import { resolve, relative, sep } from "node:path";
+import { promisify } from "node:util";
+import { parseSourceDocument, serializeSourceDocument } from "@hyperframes/studio-server";
+import { Converter } from "opencc-js/t2cn";
+
+import { transcribe } from "./asr.mjs";
+
+const execFileAsync = promisify(execFile);
+
+// ── Presets ──────────────────────────────────────────────────────────────────
+export const CANVAS_PRESETS = {
+  vertical: { label: "竖屏 9:16（抖音 / 视频号 / 快手 / Shorts / Reels）", width: 1080, height: 1920, resolution: "portrait" },
+  xiaohongshu: { label: "小红书 3:4", width: 1080, height: 1440, resolution: "portrait" },
+  square: { label: "方形 1:1", width: 1080, height: 1080, resolution: "square" },
+  horizontal: { label: "横屏 16:9（B 站 / YouTube / 西瓜）", width: 1920, height: 1080, resolution: "landscape" },
+};
+
+/** Chinese faces already on the computer: no download, same look in preview and render. */
+const FONT_FACE_ID = "fec-fonts";
+const FONT_FAMILY = "FEC Sans SC";
+// One face per weight: local() picks a single font file, so bold needs its own names.
+const FONT_FACES = [
+  ["400 500", ["PingFangSC-Regular", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei"]],
+  ["600 900", ["PingFangSC-Semibold", "Microsoft YaHei Bold", "Noto Sans CJK SC Bold", "Noto Sans SC Bold", "Source Han Sans SC Bold", "WenQuanYi Micro Hei"]],
+];
+const FONT_FACE_CSS = `
+      /* FuturEvoCut: Chinese text uses a font already on this computer (no download). */
+${FONT_FACES.map(
+  ([weight, names]) => `      @font-face {
+        font-family: "${FONT_FAMILY}";
+        font-weight: ${weight};
+        src: ${names.map((n) => `local("${n}")`).join(", ")};
+      }`,
+).join("\n")}
+`;
+
+// ── HyperFrames file API ─────────────────────────────────────────────────────
+export function createProjectApi({ upstreamPort, projectId, projectDir }) {
+  const base = `http://127.0.0.1:${upstreamPort}/api/projects/${encodeURIComponent(projectId)}`;
+  const headers = { host: `127.0.0.1:${upstreamPort}`, origin: `http://127.0.0.1:${upstreamPort}` };
+
+  async function readText(path) {
+    const res = await fetch(`${base}/files/${path}`, { headers });
+    if (!res.ok) throw new Error(`读取 ${path} 失败（${res.status}）`);
+    const body = await res.json();
+    return { content: body.content, version: body.version };
+  }
+
+  async function writeText(path, content, version) {
+    const res = await fetch(`${base}/files/${path}`, {
+      method: "PUT",
+      headers: {
+        ...headers,
+        "Content-Type": "text/plain; charset=utf-8",
+        ...(version ? { "If-Match": version } : { "If-None-Match": "*" }),
+      },
+      body: content,
+    });
+    if (res.status === 409 || res.status === 412) throw new Error("文件刚被别处改过，请再试一次");
+    if (!res.ok) throw new Error(`写入 ${path} 失败（${res.status}）：${await res.text()}`);
+  }
+
+  /** Read index.html, let `change` edit its document, write it back. Retries once on a conflict. */
+  async function editIndex(change) {
+    for (let attempt = 0; ; attempt++) {
+      const { content, version } = await readText("index.html");
+      const parsed = parseSourceDocument(content);
+      const result = await change(parsed.document);
+      try {
+        await writeText("index.html", serializeSourceDocument(parsed), version);
+        return result;
+      } catch (err) {
+        if (attempt === 0 && /刚被别处改过/.test(String(err.message))) continue;
+        throw err;
+      }
+    }
+  }
+
+  /** A path inside the project, or an error. */
+  function inside(path) {
+    const abs = resolve(projectDir, path);
+    if (abs !== projectDir && !abs.startsWith(projectDir + sep)) throw new Error("路径不在工程文件夹里");
+    return abs;
+  }
+
+  return { readText, writeText, editIndex, inside, projectDir };
+}
+
+// ── Document helpers ─────────────────────────────────────────────────────────
+function rootOf(doc) {
+  const root = doc.querySelector("[data-composition-id]");
+  if (!root) throw new Error("找不到主合成（index.html 里没有 data-composition-id）");
+  return root;
+}
+
+function num(v, fallback = 0) {
+  const n = Number.parseFloat(v ?? "");
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function timedClips(root) {
+  return [...root.children].filter((el) => el.hasAttribute("data-start"));
+}
+
+/** First Studio lane whose clips leave [start, end) free. */
+function freeTrack(root, start, end) {
+  const busy = new Map();
+  for (const el of timedClips(root)) {
+    const t = Number.parseInt(el.getAttribute("data-track-index") ?? "0", 10) || 0;
+    const s = num(el.getAttribute("data-start"));
+    const d = num(el.getAttribute("data-duration"), Number.POSITIVE_INFINITY);
+    if (s < end && start < s + d) busy.set(t, true);
+  }
+  let track = 0;
+  while (busy.has(track)) track++;
+  return track;
+}
+
+function uniqueId(doc, prefix) {
+  for (let i = 1; ; i++) {
+    const id = `${prefix}-${i}`;
+    if (!doc.getElementById(id)) return id;
+  }
+}
+
+/** Like CapCut, the video is as long as what is on the timeline. */
+function ensureRootCovers(root, end) {
+  let last = end;
+  for (const el of timedClips(root)) {
+    const d = num(el.getAttribute("data-duration"), 0);
+    if (d > 0) last = Math.max(last, num(el.getAttribute("data-start")) + d);
+  }
+  if (last > 0) root.setAttribute("data-duration", String(Math.ceil(last * 100) / 100));
+}
+
+/**
+ * A new FuturEvoCut project starts empty, like CapCut: take out the starter
+ * template's placeholder title. Runs on index.html text before the editor opens.
+ */
+export function emptyStarterProject(html) {
+  const parsed = parseSourceDocument(html);
+  const doc = parsed.document;
+  const title = doc.getElementById("title");
+  if (!title || title.textContent.trim() !== "Title") return null;
+  title.remove();
+  const root = rootOf(doc);
+  root.setAttribute("data-duration", "1");
+  return serializeSourceDocument(parsed);
+}
+
+function ensureChineseFont(doc) {
+  let style = doc.getElementById(FONT_FACE_ID);
+  if (!style) {
+    style = doc.createElement("style");
+    style.setAttribute("id", FONT_FACE_ID);
+    (doc.head ?? doc.documentElement).appendChild(style);
+  }
+  // Rewritten every time, so projects pick up newer font lists.
+  style.textContent = FONT_FACE_CSS;
+}
+
+function canvasSize(root) {
+  return { width: num(root.getAttribute("data-width"), 1080), height: num(root.getAttribute("data-height"), 1920) };
+}
+
+// ── Media facts ──────────────────────────────────────────────────────────────
+export async function probeMedia(absPath) {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", absPath],
+      { timeout: 30_000 },
+    );
+    const info = JSON.parse(stdout);
+    const types = new Set((info.streams ?? []).map((s) => s.codec_type));
+    return { duration: num(info.format?.duration, 0) || null, hasVideo: types.has("video"), hasAudio: types.has("audio") };
+  } catch {
+    return { duration: null, hasVideo: false, hasAudio: false };
+  }
+}
+
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
+const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i;
+
+// ── Edits ────────────────────────────────────────────────────────────────────
+export async function setCanvas(api, presetKey) {
+  const preset = CANVAS_PRESETS[presetKey];
+  if (!preset) throw new Error(`没有这个画布预设：${presetKey}`);
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    const before = canvasSize(root);
+    const { width, height } = preset;
+    root.setAttribute("data-width", String(width));
+    root.setAttribute("data-height", String(height));
+    doc.documentElement.setAttribute("data-resolution", preset.resolution);
+    const viewport = doc.querySelector('meta[name="viewport"]');
+    if (viewport) viewport.setAttribute("content", `width=${width}, height=${height}`);
+    // Page size in the template's CSS, and full-frame media that matched the old canvas.
+    for (const style of doc.querySelectorAll("style")) {
+      style.textContent = style.textContent
+        .replace(new RegExp(`width:\\s*${before.width}px`, "g"), `width: ${width}px`)
+        .replace(new RegExp(`height:\\s*${before.height}px`, "g"), `height: ${height}px`);
+    }
+    for (const el of timedClips(root)) {
+      const s = el.getAttribute("style");
+      if (!s) continue;
+      el.setAttribute(
+        "style",
+        s
+          .replace(new RegExp(`width:\\s*${before.width}px`), `width: ${width}px`)
+          .replace(new RegExp(`height:\\s*${before.height}px`), `height: ${height}px`),
+      );
+    }
+    return { width, height, label: preset.label };
+  });
+}
+
+/** Put a file already in the project (e.g. assets/clip.mp4) on the timeline at `start`. */
+export async function addMedia(api, { path, start = 0 }) {
+  const abs = api.inside(path);
+  const rel = relative(api.projectDir, abs).split(sep).join("/");
+  const facts = await probeMedia(abs);
+  const kind = IMAGE_EXT.test(path) ? "image" : AUDIO_EXT.test(path) || (facts.hasAudio && !facts.hasVideo) ? "audio" : "video";
+  const duration = kind === "image" ? 3 : facts.duration ?? 5;
+  start = Math.max(0, Math.round(start * 100) / 100);
+
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    const { width, height } = canvasSize(root);
+    const track = freeTrack(root, start, start + duration);
+    const z = timedClips(root).length + 1;
+    let el;
+    if (kind === "audio") {
+      el = doc.createElement("audio");
+      el.setAttribute("id", uniqueId(doc, "audio"));
+      el.setAttribute("data-volume", "1");
+    } else {
+      el = doc.createElement(kind === "image" ? "img" : "video");
+      el.setAttribute("id", uniqueId(doc, kind === "image" ? "image" : "video"));
+      if (kind === "video") {
+        el.setAttribute("playsinline", "");
+        if (facts.hasAudio) el.setAttribute("data-has-audio", "true");
+        else el.setAttribute("muted", "");
+      } else {
+        el.setAttribute("alt", "");
+      }
+      el.setAttribute(
+        "style",
+        `position: absolute; left: 0; top: 0; width: ${width}px; height: ${height}px; object-fit: contain; z-index: ${z}`,
+      );
+    }
+    el.setAttribute("class", "clip");
+    el.setAttribute("src", rel);
+    el.setAttribute("data-start", String(start));
+    el.setAttribute("data-duration", String(Math.round(duration * 100) / 100));
+    el.setAttribute("data-track-index", String(track));
+    root.appendChild(el);
+    ensureRootCovers(root, start + duration);
+    return { id: el.getAttribute("id"), kind, start, duration, track };
+  });
+}
+
+/** A line of text on the video at `start`, for `duration` seconds. */
+export async function addText(api, { text = "双击编辑文字", start = 0, duration = 3 }) {
+  start = Math.max(0, Math.round(start * 100) / 100);
+  return api.editIndex((doc) => {
+    ensureChineseFont(doc);
+    const root = rootOf(doc);
+    const track = freeTrack(root, start, start + duration);
+    const z = timedClips(root).length + 1;
+    const el = doc.createElement("div");
+    el.setAttribute("id", uniqueId(doc, "text"));
+    el.setAttribute("class", "clip");
+    el.setAttribute("data-start", String(start));
+    el.setAttribute("data-duration", String(duration));
+    el.setAttribute("data-track-index", String(track));
+    el.setAttribute(
+      "style",
+      [
+        "position: absolute",
+        "left: 0",
+        "right: 0",
+        "top: 42%",
+        "text-align: center",
+        "color: #ffffff",
+        "font-size: 84px",
+        "font-weight: 800",
+        `font-family: "${FONT_FAMILY}", sans-serif`,
+        "line-height: 1.2",
+        "padding: 0 6%",
+        "text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55)",
+        `z-index: ${z}`,
+      ].join("; "),
+    );
+    el.textContent = text;
+    root.appendChild(el);
+    ensureRootCovers(root, start + duration);
+    return { id: el.getAttribute("id"), start, duration, track };
+  });
+}
+
+/** Clips that carry sound: the candidates for captions. */
+export async function listSoundClips(api) {
+  const { content } = await api.readText("index.html");
+  const { document: doc } = parseSourceDocument(content);
+  const root = rootOf(doc);
+  return [...root.querySelectorAll("video[src], audio[src]")]
+    .filter((el) => el.tagName.toLowerCase() === "audio" || el.getAttribute("data-has-audio") === "true")
+    .map((el) => ({
+      id: el.getAttribute("id"),
+      src: el.getAttribute("src"),
+      kind: el.tagName.toLowerCase(),
+      start: num(el.getAttribute("data-start")),
+      mediaStart: num(el.getAttribute("data-media-start")),
+      duration: num(el.getAttribute("data-duration"), 0) || null,
+    }));
+}
+
+// ── Chinese captions ─────────────────────────────────────────────────────────
+const toSimplified = Converter({ from: "tw", to: "cn" });
+const PHRASE_BREAK = /([，。！？；、,.!?;：:…\s]+)/;
+const MAX_CHARS = 12;
+
+/**
+ * Whisper returns Chinese as whole sentences, sometimes in Traditional characters.
+ * Turn each segment into short simplified phrases and share its time out by length.
+ */
+export function phrasesFromTranscript(words) {
+  const phrases = [];
+  for (const w of words) {
+    const text = toSimplified(String(w.text ?? "")).trim();
+    const start = num(w.start);
+    const end = Math.max(start + 0.2, num(w.end, start + 0.2));
+    if (!text || /^[♪�\s[\]()（）]*$/.test(text)) continue;
+    // Split at punctuation, then cut long runs to MAX_CHARS.
+    const pieces = [];
+    for (const part of text.split(PHRASE_BREAK)) {
+      const clean = part.replace(/[，。！？；、,.!?;：:…]/g, "").trim();
+      if (!clean) continue;
+      for (let i = 0; i < clean.length; i += MAX_CHARS) pieces.push(clean.slice(i, i + MAX_CHARS));
+    }
+    const total = pieces.reduce((n, p) => n + p.length, 0) || 1;
+    let t = start;
+    for (const p of pieces) {
+      const d = ((end - start) * p.length) / total;
+      phrases.push({ text: p, start: Math.round(t * 100) / 100, end: Math.round((t + d) * 100) / 100 });
+      t += d;
+    }
+  }
+  return phrases;
+}
+
+function captionsHtml({ phrases, width, height, duration }) {
+  const portrait = height > width;
+  const bottom = portrait ? Math.round(height * 0.22) : Math.round(height * 0.09);
+  const size = portrait ? 66 : 54;
+  const data = JSON.stringify(phrases);
+  return `<template>
+  <style>
+    ${FONT_FACE_CSS.trim()}
+    #captions-root { position: absolute; inset: 0; pointer-events: none; }
+    .fec-cap {
+      position: absolute; left: 0; right: 0; bottom: ${bottom}px;
+      padding: 0 8%; text-align: center; opacity: 0; visibility: hidden;
+      font-family: "${FONT_FAMILY}", sans-serif; font-weight: 800; font-size: ${size}px;
+      line-height: 1.25; color: #ffffff;
+      -webkit-text-stroke: 10px #000000; paint-order: stroke fill;
+      text-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+  <div id="captions-root" data-composition-id="captions" data-start="0" data-duration="${duration}"
+       data-width="${width}" data-height="${height}"></div>
+  <script>
+    (function () {
+      // FuturEvoCut Chinese captions: one phrase on screen at a time.
+      var PHRASES = ${data};
+      var root = document.getElementById("captions-root");
+      var tl = gsap.timeline({ paused: true });
+      PHRASES.forEach(function (p, i) {
+        var el = document.createElement("div");
+        el.className = "fec-cap";
+        el.id = "fec-cap-" + i;
+        el.textContent = p.text;
+        root.appendChild(el);
+        var next = PHRASES[i + 1];
+        var end = next ? Math.min(next.start, p.end + 0.25) : p.end + 0.25;
+        tl.set(el, { opacity: 1, visibility: "visible" }, p.start);
+        tl.set(el, { opacity: 0, visibility: "hidden" }, Math.max(p.start + 0.05, end));
+      });
+      tl.to({}, { duration: ${duration} }, 0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["captions"] = tl;
+    })();
+  </script>
+</template>
+`;
+}
+
+/**
+ * Recognise one clip's Chinese speech on this computer and put the captions on
+ * their own captions track. `onProgress` receives short Chinese status lines.
+ */
+export async function makeChineseCaptions(api, { clipId, engine = "whisper" }, onProgress = () => {}) {
+  const clips = await listSoundClips(api);
+  const clip = clipId ? clips.find((c) => c.id === clipId) : clips[0];
+  if (!clip) throw new Error("时间轴上还没有带声音的视频或音频，先导入素材");
+
+  const words = await transcribe(api.inside(clip.src), { engine, language: "zh" }, onProgress);
+
+  // Transcript times are in the media file's clock; move them onto the timeline.
+  const shift = clip.start - clip.mediaStart;
+  const phrases = phrasesFromTranscript(words)
+    .map((p) => ({ ...p, start: Math.round((p.start + shift) * 100) / 100, end: Math.round((p.end + shift) * 100) / 100 }))
+    .filter((p) => p.end > clip.start && (clip.duration === null || p.start < clip.start + clip.duration));
+  if (phrases.length === 0) throw new Error("没有识别出中文语音");
+
+  onProgress(`生成 ${phrases.length} 条字幕…`);
+  const { content: indexHtml } = await api.readText("index.html");
+  const { width, height } = canvasSize(rootOf(parseSourceDocument(indexHtml).document));
+  // Captions end with the clip they caption, so they never stretch the video.
+  const lastEnd = Math.max(...phrases.map((p) => p.end)) + 0.25;
+  const clipEnd = clip.duration === null ? lastEnd : clip.start + clip.duration;
+  const duration = Math.round(Math.min(lastEnd, clipEnd) * 100) / 100;
+
+  let existing = null;
+  try {
+    existing = await api.readText("compositions/captions.html");
+  } catch {}
+  await api.writeText(
+    "compositions/captions.html",
+    captionsHtml({ phrases, width, height, duration }),
+    existing?.content ? existing.version : undefined,
+  );
+
+  await api.editIndex((doc) => {
+    ensureChineseFont(doc);
+    const root = rootOf(doc);
+    let host = doc.getElementById("captions");
+    if (!host) {
+      host = doc.createElement("div");
+      host.setAttribute("id", "captions");
+      root.appendChild(host);
+    }
+    host.setAttribute("data-composition-id", "captions");
+    host.setAttribute("data-composition-src", "compositions/captions.html");
+    host.setAttribute("data-track-kind", "captions");
+    host.setAttribute("data-start", "0");
+    host.setAttribute("data-duration", String(duration));
+    host.setAttribute("data-width", String(width));
+    host.setAttribute("data-height", String(height));
+    if (!host.hasAttribute("data-track-index")) host.setAttribute("data-track-index", String(freeTrack(root, 0, duration)));
+    host.setAttribute("style", `position: absolute; inset: 0; z-index: ${timedClips(root).length + 10}`);
+    ensureRootCovers(root, duration);
+  });
+  return { count: phrases.length, clip: clip.id };
+}
