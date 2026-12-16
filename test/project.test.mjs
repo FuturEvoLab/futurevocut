@@ -15,6 +15,8 @@ import {
   getProject,
   addTransitions,
   keepIntervals,
+  listCuts,
+  setCutTransition,
   listSoundClips,
   removeBackgroundMusic,
   setBackgroundMusic,
@@ -245,7 +247,7 @@ describe("project edits", () => {
     assert.equal(html.match(/id="fec-transitions"/g).length, 1, "the page script is added only once");
     let p = await getProject(api);
     const second = p.clips.find((c) => c.id === shots[1].id);
-    assert.equal(second.transitionIn, "flash 0.3");
+    assert.match(second.transitionIn, /^flash /, "flash fades through the cut");
     const last = p.clips.filter((c) => c.kind === "video").at(-1);
     assert.equal(last.transitionOut, "fade 0.8", "the video fades out at the end");
     const halves = await splitClip(api, last.id, last.start + last.duration / 2);
@@ -253,9 +255,66 @@ describe("project edits", () => {
     assert.equal(halves.second.transitionOut, "fade 0.8", "the end fade stays at the end");
     const t = await setClipTransition(api, { id: halves.second.id, side: "out", type: "none" });
     assert.equal(t.transitionOut, undefined);
-    await assert.rejects(setClipTransition(api, { id: last.id, type: "spin" }), /转场只能是/);
+    await assert.rejects(setClipTransition(api, { id: last.id, type: "spin" }), /进出场只能是/);
     html = await hf.readIndex();
     assert.match(html, /data-fade-in="0\.3"/, "the sound eases in with the picture");
+  });
+
+  test("overlap transitions run the outgoing shot on, keep the next shot's timing, and come off cleanly", async () => {
+    const mediaDir = await mkdtemp(join(tmpdir(), "fec-media-"));
+    const rel = await bringIntoProject(api, await makeTestVideo(mediaDir, 4));
+    await rm(mediaDir, { recursive: true, force: true });
+    const at = (await getProject(api)).duration + 1;
+    // A: 0–1.5 s of the file (spare footage after), B: 2–4 s of the file.
+    const a = await addMedia(api, { path: rel, start: at });
+    await updateClip(api, a.id, { duration: 1.5 });
+    const b = await addMedia(api, { path: rel, start: at + 1.5 });
+    await updateClip(api, b.id, { duration: 2 });
+    let p = await getProject(api);
+    const before = (id) => p.clips.find((c) => c.id === id);
+    const bBefore = { ...before(b.id) };
+
+    const r = await setCutTransition(api, { from: a.id, to: b.id, type: "push", duration: 0.6 });
+    assert.equal(r.how, "overlap");
+    p = await getProject(api);
+    const A = p.clips.find((c) => c.id === a.id);
+    const B = p.clips.find((c) => c.id === b.id);
+    assert.equal(A.duration, 2.1, "the outgoing shot plays 0.6 s past the cut");
+    assert.equal(B.start, bBefore.start, "the incoming shot keeps its time");
+    assert.notEqual(A.track, B.track, "overlapping shots are on different tracks");
+    assert.equal(B.transition, `push 0.6 from ${a.id}`);
+    const long = await setCutTransition(api, { from: a.id, to: b.id, type: "push", duration: 3 });
+    assert.equal(long.how, "overlap");
+    assert.equal((await getProject(api)).clips.find((c) => c.id === a.id).duration, 2.25, "never longer than half the shorter shot");
+    await setCutTransition(api, { from: a.id, to: b.id, type: "push", duration: 0.6 });
+    const cut = (await listCuts(api)).find((c) => c.from === a.id);
+    assert.deepEqual([cut.to, cut.type, cut.duration], [b.id, "push", 0.6]);
+
+    // A shot with no spare footage before it and none after the other one fades through.
+    await updateClip(api, b.id, { mediaStart: 0 });
+    await updateClip(api, a.id, { mediaStart: 2.5, duration: 1.5 });
+    const faded = await setCutTransition(api, { from: a.id, to: b.id, type: "wipe", duration: 0.6 });
+    assert.equal(faded.how, "edge");
+    await updateClip(api, a.id, { mediaStart: 0, duration: 1.5 });
+
+    await setCutTransition(api, { from: a.id, to: b.id, type: "dissolve", duration: 0.6 });
+    const cleared = await setCutTransition(api, { from: a.id, to: b.id, type: "none" });
+    assert.equal(cleared.how, "none");
+    p = await getProject(api);
+    assert.equal(p.clips.find((c) => c.id === a.id).duration, 1.5, "back to a plain cut");
+    assert.equal(p.clips.find((c) => c.id === b.id).track, bBefore.track);
+    await assert.rejects(setCutTransition(api, { from: b.id, to: a.id, type: "push" }), /不是前后相接/);
+
+    // Splitting the outgoing shot moves the transition to its second half.
+    await setCutTransition(api, { from: a.id, to: b.id, type: "zoom", duration: 0.6 });
+    const halves = await splitClip(api, a.id, at + 0.5);
+    p = await getProject(api);
+    assert.equal(p.clips.find((c) => c.id === halves.first.id).duration, 0.5);
+    assert.equal(p.clips.find((c) => c.id === b.id).transition, `zoom 0.6 from ${halves.second.id}`);
+    const mixed = await addTransitions(api, { type: "mix" });
+    assert.ok(mixed.overlapped >= 1);
+    await addTransitions(api, { type: "none" });
+    assert.ok((await listCuts(api)).every((c) => c.type === "none"));
   });
 
   test("background music fills the video, repeats, and dips under speech", async () => {

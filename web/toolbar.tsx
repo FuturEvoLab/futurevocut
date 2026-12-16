@@ -22,6 +22,7 @@ type ProjectInfo = {
 type SoundClip = { id: string; src: string; kind: string };
 type Choice = { key: string; label: string };
 type Look = { preset: string; position: string; size: string };
+type Cut = { from: string; to: string; at: number; type: string; label: string; duration: number | null };
 type Music = { src: string; volume: number; duck: boolean; clips: string[] };
 type CaptionLook = { count: number; look: Look | null; styles: Choice[]; positions: Choice[]; sizes: Choice[] };
 type Job = { id: string; status: "running" | "done" | "failed"; message: string; error: string | null };
@@ -67,7 +68,9 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<"text" | "captions" | "pauses" | "music" | "transitions" | null>(null);
   const [music, setMusic] = useState<Music | null>(null);
-  const [transition, setTransition] = useState("fade");
+  const [transition, setTransition] = useState("dissolve");
+  const [transitionLength, setTransitionLength] = useState(0.6);
+  const [cuts, setCuts] = useState<Cut[]>([]);
   const musicInput = useRef<HTMLInputElement>(null);
   const [textValue, setTextValue] = useState("");
   const [textLook, setTextLook] = useState("title");
@@ -243,11 +246,36 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
     });
   }
 
-  async function applyTransitions() {
-    setOpen(null);
+  const loadCuts = () =>
+    fecApi<{ cuts: Cut[] }>("cuts").then(
+      (r) => setCuts(r.cuts),
+      () => setCuts([]),
+    );
+
+  async function openTransitions() {
+    if (open === "transitions") return setOpen(null);
+    setOpen("transitions");
+    loadCuts();
+  }
+
+  async function applyTransitions(type = transition) {
     await run("加转场", async () => {
-      const r = await fecApi<{ cuts: number; label: string }>("transitions", { type: transition, duration: 0.6 });
-      return `已在 ${r.cuts} 个剪切点加上「${r.label}」，开头淡入、结尾淡出`;
+      const r = await fecApi<{ cuts: number; overlapped: number; fadedThrough: number; label: string }>("transitions", {
+        type,
+        duration: transitionLength,
+      });
+      await loadCuts();
+      if (type === "none") return "已去掉全部转场";
+      const note = r.fadedThrough ? `，其中 ${r.fadedThrough} 个素材不够长，改用渐变` : "";
+      return `已在 ${r.cuts} 个剪切点加上「${r.label}」${note}`;
+    });
+  }
+
+  async function changeCut(cut: Cut, type: string) {
+    await run("修改转场", async () => {
+      const r = await fecApi<{ label: string; how: string }>("cut-transition", { from: cut.from, to: cut.to, type, duration: transitionLength });
+      await loadCuts();
+      return r.how === "edge" ? `${r.label}：素材不够长，改用渐变` : `${clock(cut.at)} 的转场：${r.label}`;
     });
   }
 
@@ -526,28 +554,68 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
         </div>
 
         <div className="fec-pop-wrap">
-          <button className={`fec-tool${open === "transitions" ? " is-on" : ""}`} disabled={disabled} onClick={() => setOpen(open === "transitions" ? null : "transitions")}>
+          <button className={`fec-tool${open === "transitions" ? " is-on" : ""}`} disabled={disabled} onClick={openTransitions}>
             <IconTransition />
             {zh ? "转场" : "Transitions"}
           </button>
           {open === "transitions" && (
-            <div className="fec-pop fec-pop-wide">
-              <div className="fec-pop-title">{zh ? "给每个剪切点加转场" : "A transition at every cut"}</div>
-              <div className="fec-looks">
+            <div className="fec-pop fec-pop-wide fec-pop-trans">
+              <div className="fec-pop-title">{zh ? "转场" : "Transitions"}</div>
+              <div className="fec-looks fec-trans-grid">
                 {info?.transitions.map((t) => (
-                  <button key={t.key} className={`fec-look fec-tr-${t.key}${transition === t.key ? " is-on" : ""}`} onClick={() => setTransition(t.key)} title={t.label}>
+                  <button key={t.key} className={`fec-look fec-tr fec-tr-${t.key}${transition === t.key ? " is-on" : ""}`} onClick={() => setTransition(t.key)} title={t.label}>
                     <span className="fec-look-sample">
-                      <i />
-                      <i />
+                      <i className="fec-tr-a" />
+                      <i className="fec-tr-b" />
                     </span>
                     <span className="fec-look-name">{t.label}</span>
                   </button>
                 ))}
               </div>
-              <p className="fec-note">视频和图片首尾相接的地方都会加上，开头淡入、结尾淡出。单个片段的转场可以让 AI 助手改。</p>
-              <button className="fec-btn fec-btn-primary fec-btn-block" onClick={applyTransitions}>
-                应用到全部剪切点
-              </button>
+              <div className="fec-look-row">
+                <span>时长</span>
+                <div className="fec-seg">
+                  {[0.3, 0.6, 1, 1.5].map((v) => (
+                    <button key={v} className={transitionLength === v ? "is-on" : ""} onClick={() => setTransitionLength(v)}>
+                      {v} 秒
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="fec-pop-row">
+                <button className="fec-btn fec-btn-primary" onClick={() => applyTransitions()}>
+                  应用到全部剪切点
+                </button>
+                <button className="fec-btn" onClick={() => applyTransitions("mix")} title="每个剪切点用不同的转场">
+                  混搭
+                </button>
+                <button className="fec-btn fec-btn-danger" onClick={() => applyTransitions("none")}>
+                  全部去掉
+                </button>
+              </div>
+              {cuts.length > 0 ? (
+                <div className="fec-cuts">
+                  <div className="fec-cuts-head">单独设置 · {cuts.length} 个剪切点</div>
+                  {cuts.map((c) => (
+                    <div key={c.from + c.to} className="fec-cut">
+                      <span className="fec-cut-at">{clock(c.at)}</span>
+                      <span className="fec-cut-ids">
+                        {c.from} → {c.to}
+                      </span>
+                      <select className="fec-input" value={c.type} onChange={(e) => changeCut(c, e.target.value)}>
+                        <option value="none">无</option>
+                        {info?.transitions.map((t) => (
+                          <option key={t.key} value={t.key}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="fec-note">视频或图片首尾相接的地方就是剪切点。先导入两段以上素材，或用分割把一段切开。</p>
+              )}
             </div>
           )}
         </div>

@@ -22,6 +22,8 @@ import {
   TEXT_STYLES,
   TRANSITIONS,
   addTransitions,
+  listCuts,
+  setCutTransition,
   getBackgroundMusic,
   removeBackgroundMusic,
   setBackgroundMusic,
@@ -114,6 +116,12 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
       }
       case "POST /fec-api/music/remove":
         return send(res, 200, await personEdit("去掉背景音乐", () => removeBackgroundMusic(api)));
+      case "GET /fec-api/cuts":
+        return send(res, 200, { cuts: await listCuts(api) });
+      case "POST /fec-api/cut-transition": {
+        const { from, to, type, duration } = await readJson(req);
+        return send(res, 200, await personEdit("修改转场", () => setCutTransition(api, { from, to, type, duration: Number(duration) || 0.6 })));
+      }
       case "POST /fec-api/transitions": {
         const { type, duration } = await readJson(req);
         return send(res, 200, await personEdit("加转场", () => addTransitions(api, { type, duration: Number(duration) || 0.6 })));

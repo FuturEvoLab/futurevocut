@@ -30,6 +30,9 @@ import {
   removeBackgroundMusic,
   setBackgroundMusic,
   setClipTransition,
+  setCutTransition,
+  listCuts,
+  EDGE_TYPES,
   CAPTION_POSITIONS,
   CAPTION_SIZES,
   CAPTION_STYLES,
@@ -117,6 +120,7 @@ function buildServer({ api, activity, editorUrl }) {
       read(async () => ({
         ...(await getProject(api)),
         music: await getBackgroundMusic(api),
+        cuts: await listCuts(api),
         editor: editorUrl,
         canvasPresets: Object.fromEntries(Object.entries(CANVAS_PRESETS).map(([k, p]) => [k, `${p.width}×${p.height} ${p.label}`])),
       })),
@@ -231,7 +235,7 @@ function buildServer({ api, activity, editorUrl }) {
     {
       title: "Move, trim or restyle a clip",
       description:
-        "Change one clip. Move: start, track. Trim: duration, and mediaStart (where in the source file the clip begins). Text clips: text. Video/audio: volume (0–2), muted, speed (0.25–4). Any visual clip: style, CSS properties to merge (null removes one).",
+        "Change one clip. Moving or trimming a shot takes off the transitions at its cuts (put them back afterwards). Move: start, track. Trim: duration, and mediaStart (where in the source file the clip begins). Text clips: text. Video/audio: volume (0–2), muted, speed (0.25–4). Any visual clip: style, CSS properties to merge (null removes one).",
       inputSchema: {
         id: clipId,
         start: seconds.optional(),
@@ -319,9 +323,9 @@ function buildServer({ api, activity, editorUrl }) {
         TRANSITIONS,
       )
         .map(([k, l]) => `${k} = ${l}`)
-        .join("; ")}. duration is the whole transition, split across both sides of the cut.`,
+        .join("; ")}; mix = a different one at each cut; none = plain cuts. Except flash and fade, the two shots are on screen together for \`duration\` seconds: the outgoing shot plays on past the cut using spare footage (or the incoming one starts early), so the picture after the cut keeps its timing and sound. Cuts without spare footage fade through instead (reported as fadedThrough). Replaces earlier transitions at those cuts.`,
       inputSchema: {
-        type: z.enum(Object.keys(TRANSITIONS)).default("fade"),
+        type: z.enum([...Object.keys(TRANSITIONS), "mix", "none"]).default("dissolve"),
         duration: z.number().min(0.2).max(3).default(0.6),
         ends: z.boolean().default(true),
       },
@@ -333,17 +337,36 @@ function buildServer({ api, activity, editorUrl }) {
   server.registerTool(
     "set_transition",
     {
-      title: "Transition on one clip",
-      description: "Set how one video, image or text clip comes in and/or goes out. type none removes it.",
+      title: "How one clip comes in or goes out",
+      description: `How one video, image or text clip comes in and/or goes out on its own, e.g. a title flying in. Types: ${Object.entries(EDGE_TYPES)
+        .map(([k, l]) => `${k} = ${l}`)
+        .join("; ")}; none removes it. For a transition between two shots use set_cut_transition.`,
       inputSchema: {
         id: z.string(),
         side: z.enum(["in", "out", "both"]).default("both"),
-        type: z.enum([...Object.keys(TRANSITIONS), "none"]),
+        type: z.enum([...Object.keys(EDGE_TYPES), "none"]),
         duration: z.number().min(0.1).max(2).default(0.4),
       },
       annotations: editing,
     },
-    (args) => edit("修改转场", () => setClipTransition(api, args)),
+    (args) => edit("修改进出场", () => setClipTransition(api, args)),
+  );
+
+  server.registerTool(
+    "set_cut_transition",
+    {
+      title: "Transition at one cut",
+      description:
+        "The transition between two shots that follow each other (from = the outgoing clip id, to = the incoming one; get_project lists the cuts). Same types as add_transitions; none makes it a plain cut.",
+      inputSchema: {
+        from: z.string(),
+        to: z.string(),
+        type: z.enum([...Object.keys(TRANSITIONS), "none"]),
+        duration: z.number().min(0.2).max(3).default(0.6),
+      },
+      annotations: editing,
+    },
+    (args) => edit(`转场：${TRANSITIONS[args.type] ?? "无"}`, () => setCutTransition(api, args)),
   );
 
   server.registerTool(

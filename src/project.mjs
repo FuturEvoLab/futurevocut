@@ -470,6 +470,7 @@ function describeClip(el) {
   }
   if (kind === "text") clip.text = el.textContent.trim().slice(0, 300);
   if (el.hasAttribute("data-fec-bgm")) clip.music = true;
+  if (el.getAttribute("data-fec-x")) clip.transition = `${el.getAttribute("data-fec-x")} from ${el.getAttribute("data-fec-from")}`;
   for (const side of ["in", "out"]) {
     const t = el.getAttribute(`data-fec-${side}`);
     if (t) clip[side === "in" ? "transitionIn" : "transitionOut"] = t;
@@ -527,6 +528,11 @@ export async function updateClip(api, id, changes = {}) {
     const { root, el } = clipById(doc, id);
     const kind = kindOf(el);
     const set = (name, value) => el.setAttribute(name, String(value));
+    // Retiming a shot takes the overlap transitions at its cuts off first: they were
+    // fitted to the old times. Put them back with add_transitions / set_cut_transition.
+    if (["start", "duration", "mediaStart", "speed", "track"].some((k) => changes[k] !== undefined)) {
+      for (const [a, b] of cutsOf(root)) if (a === el || b === el) clearCut(a, b);
+    }
     if (changes.start !== undefined) set("data-start", round2(Math.max(0, Number(changes.start))));
     if (changes.duration !== undefined) {
       const d = Number(changes.duration);
@@ -600,9 +606,12 @@ export async function splitClip(api, id, at) {
       const mediaStart = num(el.getAttribute("data-media-start"));
       second.setAttribute("data-media-start", String(round2(mediaStart + (cut - start) * rate)));
     }
-    for (const [node, attrs] of [[el, ["data-fec-out", "data-fade-out"]], [second, ["data-fec-in", "data-fade-in"]]]) {
-      for (const a of attrs) node.removeAttribute(a);
-    }
+    // The way in stays with the first half, the way out goes with the second.
+    const outAttrs = ["data-fec-out", "data-fade-out", "data-fec-ext", "data-fec-ext-fade"];
+    const inAttrs = ["data-fec-in", "data-fade-in", "data-fec-pre", "data-fec-pre-fade", "data-fec-x", "data-fec-from", "data-fec-track"];
+    for (const a of outAttrs) el.removeAttribute(a);
+    for (const a of inAttrs) second.removeAttribute(a);
+    for (const next of root.querySelectorAll(`[data-fec-from="${el.getAttribute("id")}"]`)) next.setAttribute("data-fec-from", second.getAttribute("id"));
     el.after(second);
     ensureRootCovers(root, 0);
     return { first: describeClip(el), second: describeClip(second) };
@@ -642,9 +651,10 @@ export async function listSoundClips(api) {
       id: el.getAttribute("id"),
       src: el.getAttribute("src"),
       kind: el.tagName.toLowerCase(),
-      start: num(el.getAttribute("data-start")),
-      mediaStart: num(el.getAttribute("data-media-start")),
-      duration: num(el.getAttribute("data-duration"), 0) || null,
+      // Where the clip sits before a transition stretched it.
+      start: round2(logical(el).start),
+      mediaStart: round2(logical(el).mediaStart),
+      duration: el.hasAttribute("data-duration") ? round2(logical(el).duration) || null : null,
       speed: num(el.getAttribute("data-playback-rate"), 1),
     }));
 }
@@ -1007,10 +1017,16 @@ export async function removePauses(
     return round2(at);
   };
   onProgress(`去掉 ${removed} 秒停顿…`);
+  const lengths = await fileLengths(api, await readRoot(api));
 
   return commit(async () => {
     const pieces = await api.editIndex((doc) => {
       const { root, el } = clipById(doc, clip.id);
+      // Transitions into and out of this clip are taken off now and put back on its first and last pieces.
+      const joins = cutsOf(root)
+        .filter(([a, b]) => a === el || b === el)
+        .map(([a, b]) => ({ a, b, ...cutType(a, b) }));
+      for (const j of joins) clearCut(j.a, j.b);
       // Everything else on the timeline follows the new times.
       for (const other of timedClips(root)) {
         if (other === el || other.getAttribute("id") === "captions" || other.hasAttribute("data-fec-bgm")) continue;
@@ -1041,6 +1057,9 @@ export async function removePauses(
         made.push(piece);
         at += (k.end - k.start) / rate;
       });
+      for (const j of joins) {
+        if (j.type !== "none") applyCut(root, j.a === el ? made.at(-1) : j.a, j.b === el ? made[0] : j.b, j.type, j.duration, lengths);
+      }
       const captions = doc.getElementById("captions");
       if (captions) captions.setAttribute("data-duration", String(Math.max(0.1, map(num(captions.getAttribute("data-duration"))))));
       ensureRootCovers(root, 0);
@@ -1203,22 +1222,39 @@ export async function removeBackgroundMusic(api) {
 }
 
 // ── Transitions ──────────────────────────────────────────────────────────────
+/**
+ * Two kinds, like CapCut:
+ * - overlap transitions: the two shots are on screen together for the length of
+ *   the transition (dissolve, push, wipe…). The outgoing shot plays on past the
+ *   cut (or the incoming one starts early) using the extra footage in the file,
+ *   on another track, so the picture after the cut stays in sync with its sound.
+ * - edge transitions: one clip fades/flashes/zooms in or out on its own.
+ */
 export const TRANSITIONS = {
-  fade: "渐隐渐显",
+  dissolve: "叠化",
+  push: "推移",
+  wipe: "擦除",
+  zoom: "拉近",
+  circle: "圆形展开",
+  spin: "旋转",
+  blur: "模糊叠化",
+  glitch: "故障",
   flash: "闪白",
-  zoom: "放大切入",
-  blur: "模糊过渡",
-  slide: "左滑推入",
+  fade: "黑场过渡",
 };
+/** These do not need the two shots to overlap: the cut fades/flashes through. */
+const EDGE_ONLY = new Set(["flash", "fade"]);
+export const EDGE_TYPES = { fade: "渐隐渐显", flash: "闪白", zoom: "放大切入", blur: "模糊过渡", slide: "左滑推入" };
 
-/** Read by the page: one tween per clip edge, from data-fec-in / data-fec-out. */
+/** Read by the page: tweens from data-fec-in / data-fec-out (edges) and data-fec-x (overlaps). */
 const TRANSITION_SCRIPT = `
 (function () {
-  // FuturEvoCut transitions. Each clip's data-fec-in / data-fec-out reads "type seconds".
+  // FuturEvoCut transitions.
   var root = document.querySelector("[data-composition-id]");
   var tl = root && window.__timelines && window.__timelines[root.getAttribute("data-composition-id")];
   if (!tl || !window.gsap) return;
-  var FX = {
+  var num = function (el, a) { return parseFloat(el.getAttribute(a)) || 0; };
+  var EDGE = {
     fade: [{ opacity: 0 }, { opacity: 1 }, { opacity: 0 }],
     flash: [{ filter: "brightness(6)" }, { filter: "brightness(1)" }, { filter: "brightness(6)" }],
     zoom: [{ opacity: 0, scale: 1.18 }, { opacity: 1, scale: 1 }, { opacity: 0, scale: 0.92 }],
@@ -1226,42 +1262,93 @@ const TRANSITION_SCRIPT = `
     slide: [{ xPercent: 100 }, { xPercent: 0 }, { xPercent: -100 }]
   };
   root.querySelectorAll("[data-fec-in], [data-fec-out]").forEach(function (el) {
-    var start = parseFloat(el.getAttribute("data-start")) || 0;
-    var dur = parseFloat(el.getAttribute("data-duration")) || 0;
+    var start = num(el, "data-start"), dur = num(el, "data-duration");
     ["in", "out"].forEach(function (side) {
       var v = (el.getAttribute("data-fec-" + side) || "").split(" ");
-      var fx = FX[v[0]];
+      var fx = EDGE[v[0]];
       var d = Math.min(parseFloat(v[1]) || 0.4, dur / 2);
       if (!fx || !(d > 0)) return;
       if (side === "in") tl.fromTo(el, fx[0], Object.assign({ duration: d, ease: "power2.out", immediateRender: false }, fx[1]), start);
       else tl.fromTo(el, fx[1], Object.assign({ duration: d, ease: "power2.in", immediateRender: false }, fx[2]), start + dur - d);
     });
   });
+  // Overlaps: "top" is whichever shot is drawn above; it carries the effect.
+  var go = function (el, from, to, s, d, ease) {
+    tl.fromTo(el, from, Object.assign({ duration: d, ease: ease || "power2.inOut", immediateRender: false }, to), s);
+  };
+  var X = {
+    dissolve: function (a, b, s, d, bTop) { bTop ? go(b, { opacity: 0 }, { opacity: 1 }, s, d, "none") : go(a, { opacity: 1 }, { opacity: 0 }, s, d, "none"); },
+    blur: function (a, b, s, d, bTop) {
+      go(a, { filter: "blur(0px)" }, { filter: "blur(30px)" }, s, d);
+      bTop ? go(b, { opacity: 0, filter: "blur(30px)" }, { opacity: 1, filter: "blur(0px)" }, s, d) : go(a, { opacity: 1 }, { opacity: 0 }, s, d);
+    },
+    push: function (a, b, s, d) { go(a, { xPercent: 0 }, { xPercent: -100 }, s, d); go(b, { xPercent: 100 }, { xPercent: 0 }, s, d); },
+    wipe: function (a, b, s, d, bTop) {
+      bTop ? go(b, { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)" }, s, d)
+           : go(a, { clipPath: "inset(0% 0% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 100%)" }, s, d);
+    },
+    circle: function (a, b, s, d, bTop) {
+      bTop ? go(b, { clipPath: "circle(0% at 50% 50%)" }, { clipPath: "circle(75% at 50% 50%)" }, s, d, "power2.in")
+           : go(a, { clipPath: "circle(75% at 50% 50%)" }, { clipPath: "circle(0% at 50% 50%)" }, s, d, "power2.out");
+    },
+    zoom: function (a, b, s, d, bTop) {
+      go(a, { scale: 1 }, { scale: 1.6 }, s, d, "power2.in");
+      bTop ? go(b, { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1 }, s, d, "power2.out") : go(a, { opacity: 1 }, { opacity: 0 }, s, d, "power2.in");
+    },
+    spin: function (a, b, s, d, bTop) {
+      bTop ? go(b, { opacity: 0, rotation: -180, scale: 0.3 }, { opacity: 1, rotation: 0, scale: 1 }, s, d)
+           : go(a, { opacity: 1, rotation: 0, scale: 1 }, { opacity: 0, rotation: 180, scale: 0.3 }, s, d);
+    },
+    glitch: function (a, b, s, d, bTop) {
+      var top = bTop ? b : a, n = 8, x = [-60, 45, -25, 80, -90, 30, -15, 0];
+      for (var i = 0; i < n; i++) {
+        var shown = bTop ? i % 2 === 1 || i === n - 1 : i % 2 === 0 && i !== n - 1;
+        tl.set(top, { x: x[i], opacity: shown ? 1 : 0, filter: i === n - 1 ? "none" : "hue-rotate(" + i * 45 + "deg) saturate(3)" }, s + (i * d) / n);
+      }
+      tl.set(top, { x: 0, filter: "none", opacity: bTop ? 1 : 0 }, s + d);
+    }
+  };
+  root.querySelectorAll("[data-fec-x]").forEach(function (b) {
+    var a = document.getElementById(b.getAttribute("data-fec-from"));
+    var fx = X[(b.getAttribute("data-fec-x") || "").split(" ")[0]];
+    if (!a || !fx) return;
+    var s = Math.max(num(a, "data-start"), num(b, "data-start"));
+    var e = Math.min(num(a, "data-start") + num(a, "data-duration"), num(b, "data-start") + num(b, "data-duration"));
+    if (!(e - s > 0.04)) return;
+    var z = function (el) { return parseInt(getComputedStyle(el).zIndex, 10) || 0; };
+    fx(a, b, s, e - s, z(b) >= z(a));
+  });
 })();
 `;
 
 function ensureTransitionScript(doc) {
-  if (doc.getElementById("fec-transitions")) return;
+  const old = doc.getElementById("fec-transitions");
+  if (old) {
+    // Projects from earlier versions get the newer script.
+    if (old.textContent !== TRANSITION_SCRIPT) old.textContent = TRANSITION_SCRIPT;
+    return;
+  }
   const script = doc.createElement("script");
   script.setAttribute("id", "fec-transitions");
   script.textContent = TRANSITION_SCRIPT;
   doc.body.appendChild(script);
 }
 
+const hasSound = (el) => kindOf(el) === "video" && el.getAttribute("data-has-audio") === "true";
+
 function setEdge(el, side, type, duration) {
   const attr = `data-fec-${side}`;
   const fade = side === "in" ? "data-fade-in" : "data-fade-out";
-  const sound = kindOf(el) === "video" && el.getAttribute("data-has-audio") === "true";
   if (!type || type === "none") {
     el.removeAttribute(attr);
-    if (sound) el.removeAttribute(fade);
+    if (hasSound(el)) el.removeAttribute(fade);
     return;
   }
-  if (!TRANSITIONS[type]) throw new Error(`转场只能是：${Object.keys(TRANSITIONS).join(" / ")} / none`);
+  if (!EDGE_TYPES[type]) throw new Error(`单个片段的进出场只能是：${Object.keys(EDGE_TYPES).join(" / ")} / none`);
   const d = round2(Math.min(2, Math.max(0.1, Number(duration) || 0.4)));
   el.setAttribute(attr, `${type} ${d}`);
   // The sound eases with the picture, so cuts do not click.
-  if (sound) el.setAttribute(fade, String(Math.min(d, 0.3)));
+  if (hasSound(el)) el.setAttribute(fade, String(Math.min(d, 0.3)));
 }
 
 const VISUAL = new Set(["video", "image", "text"]);
@@ -1277,35 +1364,211 @@ export async function setClipTransition(api, { id, side = "both", type = "fade",
   });
 }
 
+/** Where a shot sits on the timeline before any overlap stretched it. */
+function logical(el) {
+  const rate = num(el.getAttribute("data-playback-rate"), 1);
+  const pre = num(el.getAttribute("data-fec-pre"), 0);
+  const ext = num(el.getAttribute("data-fec-ext"), 0);
+  const start = num(el.getAttribute("data-start")) + pre;
+  const duration = num(el.getAttribute("data-duration"), 0) - pre - ext;
+  return { start, duration, end: start + duration, mediaStart: num(el.getAttribute("data-media-start")) + pre * rate, rate };
+}
+
+function shotsOf(root) {
+  return timedClips(root)
+    .filter((el) => ["video", "image"].includes(kindOf(el)) && el.getAttribute("id"))
+    .sort((a, b) => logical(a).start - logical(b).start);
+}
+
+/** Shots that follow each other: [outgoing, incoming] pairs. */
+function cutsOf(root) {
+  const shots = shotsOf(root);
+  const cuts = [];
+  for (let i = 1; i < shots.length; i++) {
+    if (Math.abs(logical(shots[i - 1]).end - logical(shots[i]).start) <= 0.05) cuts.push([shots[i - 1], shots[i]]);
+  }
+  return cuts;
+}
+
+/** Take back whatever transition joins a and b: stretches, track move, fades, tweens. */
+function clearCut(a, b) {
+  const ext = num(a.getAttribute("data-fec-ext"), 0);
+  if (ext) a.setAttribute("data-duration", String(round2(num(a.getAttribute("data-duration"), 0) - ext)));
+  if (a.hasAttribute("data-fec-ext-fade")) a.removeAttribute("data-fade-out");
+  for (const attr of ["data-fec-ext", "data-fec-ext-fade", "data-fec-out"]) a.removeAttribute(attr);
+  const pre = num(b.getAttribute("data-fec-pre"), 0);
+  if (pre) {
+    const rate = num(b.getAttribute("data-playback-rate"), 1);
+    b.setAttribute("data-start", String(round2(num(b.getAttribute("data-start")) + pre)));
+    b.setAttribute("data-media-start", String(round2(num(b.getAttribute("data-media-start")) + pre * rate)));
+    b.setAttribute("data-duration", String(round2(num(b.getAttribute("data-duration"), 0) - pre)));
+  }
+  if (b.hasAttribute("data-fec-pre-fade")) b.removeAttribute("data-fade-in");
+  if (b.hasAttribute("data-fec-track")) b.setAttribute("data-track-index", b.getAttribute("data-fec-track"));
+  for (const attr of ["data-fec-pre", "data-fec-pre-fade", "data-fec-track", "data-fec-x", "data-fec-from", "data-fec-in"]) b.removeAttribute(attr);
+  if (hasSound(a) && !a.hasAttribute("data-fec-ext-fade")) a.removeAttribute("data-fade-out");
+  if (hasSound(b)) b.removeAttribute("data-fade-in");
+}
+
+/** Extra footage in the file after the shot's end and before its start, in timeline seconds. */
+function handles(el, lengths) {
+  if (kindOf(el) === "image") return { after: Infinity, before: Infinity };
+  const l = logical(el);
+  const fileLength = lengths.get(el.getAttribute("src"));
+  return {
+    after: fileLength ? Math.max(0, (fileLength - (l.mediaStart + l.duration * l.rate)) / l.rate) : 0,
+    before: l.mediaStart / l.rate,
+  };
+}
+
+/**
+ * Join a and b with `type` for `duration` seconds. Returns how it was done:
+ * "overlap", "edge" (no spare footage, so the cut fades through), or "none".
+ */
+function applyCut(root, a, b, type, duration, lengths) {
+  clearCut(a, b);
+  if (!type || type === "none") return "none";
+  if (!TRANSITIONS[type]) throw new Error(`转场只能是：${Object.keys(TRANSITIONS).join(" / ")} / none`);
+  const la = logical(a);
+  const lb = logical(b);
+  const d = round2(Math.min(Number(duration) || 0.6, la.duration / 2, lb.duration / 2, 3));
+  if (d < 0.1) return "none";
+  const edge = () => {
+    const kind = type === "flash" ? "flash" : "fade";
+    setEdge(a, "out", kind, d / 2);
+    setEdge(b, "in", kind, d / 2);
+    return "edge";
+  };
+  if (EDGE_ONLY.has(type)) return edge();
+  const ha = handles(a, lengths);
+  const hb = handles(b, lengths);
+  if (ha.after + hb.before < d - 0.01) return edge();
+  // Prefer letting the outgoing shot run on: the incoming one keeps its timing.
+  const ext = round2(Math.min(d, ha.after));
+  const pre = round2(d - ext);
+  if (ext > 0) {
+    a.setAttribute("data-duration", String(round2(num(a.getAttribute("data-duration"), 0) + ext)));
+    a.setAttribute("data-fec-ext", String(ext));
+  }
+  if (pre > 0) {
+    b.setAttribute("data-start", String(round2(lb.start - pre)));
+    b.setAttribute("data-media-start", String(round2(lb.mediaStart - pre * lb.rate)));
+    b.setAttribute("data-duration", String(round2(num(b.getAttribute("data-duration"), 0) + pre)));
+    b.setAttribute("data-fec-pre", String(pre));
+  }
+  // The two shots now overlap, so they cannot share a track.
+  const ta = a.getAttribute("data-track-index") ?? "0";
+  if ((b.getAttribute("data-track-index") ?? "0") === ta) {
+    const others = timedClips(root).filter((el) => el !== b);
+    const s = lb.start - pre;
+    const e = lb.end;
+    let track = 0;
+    const busy = new Set(
+      others
+        .filter((el) => num(el.getAttribute("data-start")) < e && s < num(el.getAttribute("data-start")) + num(el.getAttribute("data-duration"), Infinity))
+        .map((el) => el.getAttribute("data-track-index") ?? "0"),
+    );
+    while (busy.has(String(track))) track++;
+    b.setAttribute("data-fec-track", ta);
+    b.setAttribute("data-track-index", String(track));
+  }
+  // Sound crossfades with the picture.
+  if (hasSound(a) && !a.hasAttribute("data-fade-out")) {
+    a.setAttribute("data-fade-out", String(d));
+    a.setAttribute("data-fec-ext-fade", "");
+  }
+  if (hasSound(b) && !b.hasAttribute("data-fade-in")) {
+    b.setAttribute("data-fade-in", String(d));
+    b.setAttribute("data-fec-pre-fade", "");
+  }
+  b.setAttribute("data-fec-x", `${type} ${d}`);
+  b.setAttribute("data-fec-from", a.getAttribute("id"));
+  return "overlap";
+}
+
+async function fileLengths(api, root) {
+  const lengths = new Map();
+  for (const el of shotsOf(root)) {
+    const src = el.getAttribute("src");
+    if (kindOf(el) === "video" && src && !lengths.has(src)) lengths.set(src, (await probeMedia(api.inside(src))).duration);
+  }
+  return lengths;
+}
+
+async function readRoot(api) {
+  const { content } = await api.readText("index.html");
+  return rootOf(parseSourceDocument(content).document);
+}
+
+/** How a and b are joined now: { type, duration }, type "none" for a plain cut. */
+function cutType(a, b) {
+  const x = (b.getAttribute("data-fec-x") ?? "").split(" ");
+  if (x[0] && b.getAttribute("data-fec-from") === a.getAttribute("id")) return { type: x[0], duration: Number(x[1]) || 0.6 };
+  const out = (a.getAttribute("data-fec-out") ?? "").split(" ");
+  const inn = (b.getAttribute("data-fec-in") ?? "").split(" ");
+  if (out[0] && out[0] === inn[0] && EDGE_ONLY.has(out[0])) {
+    return { type: out[0], duration: round2((Number(out[1]) || 0.3) + (Number(inn[1]) || 0.3)) };
+  }
+  return { type: "none", duration: null };
+}
+
+/** Every cut between shots, with its transition. */
+export async function listCuts(api) {
+  const root = await readRoot(api);
+  return cutsOf(root).map(([a, b]) => {
+    const { type, duration } = cutType(a, b);
+    return { from: a.getAttribute("id"), to: b.getAttribute("id"), at: round2(logical(b).start), type, label: TRANSITIONS[type] ?? "无", duration };
+  });
+}
+
+/** One cut's transition. `type` "none" makes it a plain cut again. */
+export async function setCutTransition(api, { from, to, type = "dissolve", duration = 0.6 }) {
+  const lengths = await fileLengths(api, await readRoot(api));
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    const cut = cutsOf(root).find(([a, b]) => a.getAttribute("id") === from && b.getAttribute("id") === to);
+    if (!cut) throw new Error(`「${from}」和「${to}」不是前后相接的两个片段，用 get_project 看剪切点`);
+    ensureTransitionScript(doc);
+    const how = applyCut(root, cut[0], cut[1], type, duration, lengths);
+    return { from, to, type, label: TRANSITIONS[type] ?? "无", how };
+  });
+}
+
 /**
  * The same transition at every cut between video and image clips that follow
  * each other, plus a fade in at the start and out at the end when `ends`.
+ * "mix" picks a different overlap transition at each cut.
  */
-export async function addTransitions(api, { type = "fade", duration = 0.6, ends = true } = {}) {
-  if (!TRANSITIONS[type]) throw new Error(`转场只能是：${Object.keys(TRANSITIONS).join(" / ")}`);
+export async function addTransitions(api, { type = "dissolve", duration = 0.6, ends = true } = {}) {
+  if (type !== "mix" && type !== "none" && !TRANSITIONS[type]) {
+    throw new Error(`转场只能是：${Object.keys(TRANSITIONS).join(" / ")} / mix / none`);
+  }
+  const lengths = await fileLengths(api, await readRoot(api));
   return api.editIndex((doc) => {
     const root = rootOf(doc);
-    const shots = timedClips(root)
-      .filter((el) => ["video", "image"].includes(kindOf(el)))
-      .sort((a, b) => num(a.getAttribute("data-start")) - num(b.getAttribute("data-start")));
+    const shots = shotsOf(root);
     if (!shots.length) throw new Error("时间轴上还没有视频或图片");
     ensureTransitionScript(doc);
-    const half = duration / 2;
-    let cuts = 0;
-    for (let i = 1; i < shots.length; i++) {
-      const a = shots[i - 1];
-      const b = shots[i];
-      const aEnd = num(a.getAttribute("data-start")) + num(a.getAttribute("data-duration"), 0);
-      if (Math.abs(aEnd - num(b.getAttribute("data-start"))) > 0.05) continue;
-      setEdge(a, "out", type, half);
-      setEdge(b, "in", type, half);
-      cuts++;
-    }
-    if (ends) {
+    const mix = ["dissolve", "push", "wipe", "zoom", "circle", "blur"];
+    const tally = { overlap: 0, edge: 0, none: 0 };
+    cutsOf(root).forEach(([a, b], i) => {
+      tally[applyCut(root, a, b, type === "mix" ? mix[i % mix.length] : type, duration, lengths)]++;
+    });
+    if (ends && type !== "none") {
       setEdge(shots[0], "in", "fade", 0.5);
       setEdge(shots.at(-1), "out", "fade", 0.8);
+    } else if (type === "none") {
+      setEdge(shots[0], "in", "none");
+      setEdge(shots.at(-1), "out", "none");
     }
-    return { type, label: TRANSITIONS[type], cuts, ends };
+    return {
+      type,
+      label: type === "mix" ? "混搭" : (TRANSITIONS[type] ?? "无"),
+      cuts: tally.overlap + tally.edge,
+      overlapped: tally.overlap,
+      fadedThrough: tally.edge,
+      ends,
+    };
   });
 }
 
