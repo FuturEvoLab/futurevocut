@@ -26,6 +26,7 @@ import {
   setFilter,
   setTextAnimation,
   filterPreviews,
+  previewFrames,
   EFFECTS,
   TEXT_ANIMATIONS,
   listCuts,
@@ -122,6 +123,8 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
       }
       case "POST /fec-api/music/remove":
         return send(res, 200, await personEdit("去掉背景音乐", () => removeBackgroundMusic(api)));
+      case "GET /fec-api/preview-frames":
+        return send(res, 200, await previewFrames(api, Number(url.searchParams.get("at")) || 0));
       case "GET /fec-api/effects":
         return send(res, 200, {
           filters: filterPreviews(),

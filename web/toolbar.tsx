@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { Lang } from "./i18n";
 import { IconCanvas, IconCaptions, IconExport, IconImport, IconMusic, IconSparkle, IconText, IconTransition, IconTrim, LogoMark } from "./icons";
 
@@ -52,6 +52,17 @@ function playhead(): number {
   return Number.isFinite(t) ? t : 0;
 }
 
+type Frames = { a: string | null; b: string | null };
+
+/** A still from the user's own footage, or a quiet gradient when there is none yet. */
+function Frame({ src, className = "", style }: { src: string | null | undefined; className?: string; style?: CSSProperties }) {
+  return src ? (
+    <img className={`fec-frame ${className}`} src={src} alt="" draggable={false} style={style} />
+  ) : (
+    <span className={`fec-frame fec-frame-empty ${className}`} style={style} />
+  );
+}
+
 function clock(seconds: number) {
   const s = Math.max(0, Math.floor(seconds + 0.001));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -73,6 +84,9 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<"text" | "captions" | "pauses" | "music" | "transitions" | "effects" | null>(null);
   const [fxInfo, setFxInfo] = useState<EffectsInfo | null>(null);
+  const [frames, setFrames] = useState<Frames>({ a: null, b: null });
+  const loadFrames = () =>
+    fecApi<Frames>(`preview-frames?at=${playhead()}`).then(setFrames, () => setFrames({ a: null, b: null }));
   const [fxTab, setFxTab] = useState<"filter" | "effect" | "text">("filter");
   const [filterKey, setFilterKey] = useState("none");
   const [intensity, setIntensity] = useState(1);
@@ -263,6 +277,7 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   async function openEffects() {
     if (open === "effects") return setOpen(null);
     setOpen("effects");
+    loadFrames();
     if (!fxInfo) fecApi<EffectsInfo>("effects").then(setFxInfo, () => setFxInfo(null));
   }
 
@@ -322,6 +337,7 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   async function openTransitions() {
     if (open === "transitions") return setOpen(null);
     setOpen("transitions");
+    loadFrames();
     loadCuts();
   }
 
@@ -370,6 +386,7 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   async function openCaptions() {
     if (open === "captions") return setOpen(null);
     setOpen("captions");
+    loadFrames();
     try {
       const [{ clips: list }, look] = await Promise.all([
         fecApi<{ clips: SoundClip[] }>("sound-clips"),
@@ -501,7 +518,8 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                     title={s.label}
                   >
                     <span className="fec-look-sample">
-                      <span>标题</span>
+                      <Frame src={frames.a} className="is-dim" />
+                      <span className="fec-sample-text"><span>标题</span></span>
                     </span>
                     <span className="fec-look-name">{s.label}</span>
                   </button>
@@ -632,8 +650,8 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                 {info?.transitions.map((t) => (
                   <button key={t.key} className={`fec-look fec-tr fec-tr-${t.key}${transition === t.key ? " is-on" : ""}`} onClick={() => setTransition(t.key)} title={t.label}>
                     <span className="fec-look-sample">
-                      <i className="fec-tr-a" />
-                      <i className="fec-tr-b" />
+                      <Frame src={frames.a} className="fec-tr-a" />
+                      <Frame src={frames.b} className="fec-tr-b fec-frame-alt" />
                     </span>
                     <span className="fec-look-name">{t.label}</span>
                   </button>
@@ -695,6 +713,12 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
           {open === "effects" && (
             <div className="fec-pop fec-pop-fx">
               {fxInfo && <svg className="fec-defs" aria-hidden="true" dangerouslySetInnerHTML={{ __html: fxInfo.filters.defs }} />}
+              <svg className="fec-defs" aria-hidden="true">
+                <filter id="fec-tile-noise" x="0" y="0" width="100%" height="100%">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" />
+                  <feColorMatrix type="matrix" values="2 0 0 0 -0.5 2 0 0 0 -0.5 2 0 0 0 -0.5 0 0 0 0 1" />
+                </filter>
+              </svg>
               <div className="fec-seg fec-fx-tabs">
                 {(
                   [
@@ -715,7 +739,9 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                   <div className="fec-looks fec-filter-grid">
                     {[{ key: "none", label: "原图", css: "" }, ...fxInfo.filters.items].map((f) => (
                       <button key={f.key} className={`fec-look${filterKey === f.key ? " is-on" : ""}`} onClick={() => setFilterKey(f.key)}>
-                        <span className="fec-look-sample fec-photo" style={{ filter: f.css || undefined }} />
+                        <span className="fec-look-sample">
+                          <Frame src={frames.a} style={{ filter: f.css || undefined }} />
+                        </span>
                         <span className="fec-look-name">{f.label}</span>
                       </button>
                     ))}
@@ -765,8 +791,23 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                   <div className="fec-looks fec-fx-grid">
                     {fxInfo.effects.map((f) => (
                       <button key={f.key} className={`fec-look fec-fx fec-fx-${f.key}${effectKey === f.key ? " is-on" : ""}`} onClick={() => setEffectKey(f.key)}>
-                        <span className="fec-look-sample fec-photo">
-                          <i />
+                        <span className="fec-look-sample">
+                          <Frame src={frames.a} className="fec-fx-img" />
+                          {f.key === "glitch" && <Frame src={frames.a} className="fec-fx-img fec-glitch-copy" />}
+                          {f.key === "grain" ? (
+                            <svg className="fec-fx-o fec-grain-o" aria-hidden="true">
+                              <rect width="100%" height="100%" filter="url(#fec-tile-noise)" />
+                            </svg>
+                          ) : (
+                            <i className="fec-fx-o" />
+                          )}
+                          {f.key === "vhs" && <em className="fec-vhs-label">▶ PLAY</em>}
+                          {f.key === "sparkle" &&
+                            [0, 1, 2].map((i) => (
+                              <svg key={i} className={`fec-star fec-star-${i}`} viewBox="0 0 20 20" aria-hidden="true">
+                                <path d="M10 0l1.6 8.4L20 10l-8.4 1.6L10 20l-1.6-8.4L0 10l8.4-1.6z" fill="#fff" />
+                              </svg>
+                            ))}
                         </span>
                         <span className="fec-look-name">{f.label}</span>
                       </button>
@@ -805,11 +846,14 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                     {fxInfo.textAnimations.map((a) => (
                       <button key={a.key} className={`fec-look fec-ta fec-ta-${a.key}${textAnim === a.key ? " is-on" : ""}`} onClick={() => setTextAnim(a.key)}>
                         <span className="fec-look-sample">
-                          {Array.from("标题").map((c, i) => (
-                            <b key={i} style={{ animationDelay: `${i * 0.12}s` }}>
-                              {c}
-                            </b>
-                          ))}
+                          <Frame src={frames.a} className="is-dim" />
+                          <span className="fec-sample-text">
+                            {Array.from("标题").map((c, i) => (
+                              <b key={i} style={{ animationDelay: `${i * 0.12}s` }}>
+                                {c}
+                              </b>
+                            ))}
+                          </span>
                         </span>
                         <span className="fec-look-name">{a.label}</span>
                       </button>
@@ -886,7 +930,10 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                         title={s.label}
                       >
                         <span className="fec-look-sample">
-                          <span>字幕</span>
+                          <Frame src={frames.a} />
+                          <span className="fec-sample-cap">
+                            <span>字幕示例</span>
+                          </span>
                         </span>
                         <span className="fec-look-name">{s.label}</span>
                       </button>

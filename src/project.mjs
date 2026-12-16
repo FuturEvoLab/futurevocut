@@ -1822,7 +1822,7 @@ export const TEXT_ANIMATIONS = {
   bounce: "弹跳落下",
   blurin: "模糊渐显",
   charpop: "逐字弹出",
-  wave: "波浪（循环）",
+  wave: "波浪",
 };
 
 /** How a text clip comes in; type "none" removes it. `duration` is the entrance (ignored for wave). */
@@ -1996,4 +1996,41 @@ export function filterPreviews() {
     return { key, label: f.label, css: parts.join(" ") };
   });
   return { defs, items };
+}
+
+// ── Preview frames for the deck's swatches ───────────────────────────────────
+const frameCache = new Map();
+
+/** One still from a media file, small, as a JPEG data URL (no filters or effects). */
+async function stillOf(absPath, seconds) {
+  const key = `${absPath}|${seconds ?? "img"}`;
+  if (frameCache.has(key)) return frameCache.get(key);
+  const args = ["-v", "error"];
+  if (seconds !== null) args.push("-ss", String(Math.max(0, seconds)));
+  args.push("-i", absPath, "-frames:v", "1", "-vf", "scale=-2:400", "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1");
+  const { stdout } = await execFileAsync("ffmpeg", args, { encoding: "buffer", maxBuffer: 8 * 1024 * 1024, timeout: 20_000 });
+  const url = stdout.length ? `data:image/jpeg;base64,${stdout.toString("base64")}` : null;
+  if (frameCache.size > 40) frameCache.clear();
+  frameCache.set(key, url);
+  return url;
+}
+
+/**
+ * Two stills for previews: the shot at the playhead (a) and another shot (b, for
+ * transitions). Taken from the source files, so they show the footage untouched.
+ */
+export async function previewFrames(api, at = 0) {
+  const shots = shotsOf(await readRoot(api));
+  if (!shots.length) return { a: null, b: null };
+  const pick = shots.find((el) => logical(el).start <= at && at < logical(el).end) ?? shots[0];
+  const other =
+    shots.find((el) => el !== pick && el.getAttribute("src") !== pick.getAttribute("src")) ?? shots.find((el) => el !== pick) ?? pick;
+  const grab = (el, t) => {
+    const l = logical(el);
+    const seconds = kindOf(el) === "image" ? null : l.mediaStart + Math.min(Math.max(0, t - l.start), Math.max(0, l.duration - 0.05)) * l.rate;
+    return stillOf(api.inside(el.getAttribute("src")), seconds).catch(() => null);
+  };
+  const a = await grab(pick, pick === shots.find((el) => logical(el).start <= at && at < logical(el).end) ? at : logical(pick).start + logical(pick).duration * 0.4);
+  const b = await grab(other, other === pick ? logical(pick).start + logical(pick).duration * 0.85 : logical(other).start + logical(other).duration * 0.4);
+  return { a, b };
 }

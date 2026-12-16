@@ -220,27 +220,6 @@ select.fec-input option { color: #111; }
   background: var(--fe-inset); box-shadow: var(--fe-sunken); color: var(--fe-teal); font: 11px/1.4 var(--fe-mono);
 }
 
-/* Caption looks: small swatches drawn the way the captions will look. */
-.fec-pop-sub { margin-top: 6px; padding-top: 12px; border-top: 1px solid #000; box-shadow: inset 0 1px 0 #ffffff0a; }
-.fec-looks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.fec-look {
-  display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 0; border: 0; background: none; cursor: pointer;
-  color: var(--fe-text-dim); font-size: 11px;
-}
-.fec-look-sample {
-  display: grid; place-items: center; height: 46px; border-radius: 8px; border: 1px solid #000;
-  background: linear-gradient(135deg, #3a4a5e, #1d2632); box-shadow: var(--fe-sunken);
-  font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 17px; font-weight: 800; color: #fff;
-}
-.fec-look.is-on .fec-look-sample { box-shadow: 0 0 0 2px var(--fe-amber), 0 0 14px var(--fe-amber-glow); }
-.fec-look.is-on .fec-look-name { color: var(--fe-amber-hi); }
-.fec-look:hover .fec-look-sample { filter: brightness(1.15); }
-.fec-look-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
-.fec-look-classic .fec-look-sample span { -webkit-text-stroke: 3px #000; paint-order: stroke fill; }
-.fec-look-yellow .fec-look-sample span { color: #ffe14d; -webkit-text-stroke: 3px #1a1200; paint-order: stroke fill; }
-.fec-look-box .fec-look-sample span { padding: 2px 7px; border-radius: 4px; background: rgba(0, 0, 0, .62); }
-.fec-look-pop .fec-look-sample span { -webkit-text-stroke: 3px #ff3d7f; paint-order: stroke fill; text-shadow: 0 0 10px #ff3d7faa; }
-.fec-look-soft .fec-look-sample span { font-size: 14px; font-weight: 600; text-shadow: 0 1px 6px rgba(0, 0, 0, .8); }
 /* Music */
 .fec-music-now {
   display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 8px; border: 1px solid #000;
@@ -254,43 +233,100 @@ select.fec-input option { color: #111; }
 .fec-btn-danger { color: #ff8a96; }
 .fec-pop-row .fec-btn { flex: 1; }
 
-/* Transition swatches: frame A (amber) gives way to frame B (teal); hover plays it. */
-.fec-pop-trans { width: 470px; }
-.fec-trans-grid { grid-template-columns: repeat(5, 1fr); }
-.fec-tr .fec-look-sample { position: relative; overflow: hidden; display: block; background: #000; }
-.fec-tr i { position: absolute; inset: 0; border-radius: 0; }
-.fec-tr .fec-tr-a { background: linear-gradient(135deg, #ffb547, #b8661a); }
-.fec-tr .fec-tr-b { background: linear-gradient(135deg, #7cf3cf, #23806c); }
-/* Still frame: half way through. */
+/* ── Preview tiles ──────────────────────────────────────────────────────────
+   Every look is shown on a still from the user's own footage (or a quiet
+   gradient before there is any), like CapCut. Selected tiles keep playing. */
+.fec-looks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 8px; }
+.fec-look {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; padding: 0; border: 0;
+  background: none; cursor: pointer; color: var(--fe-text-dim); font-size: 11px;
+}
+.fec-look-sample {
+  position: relative; display: block; overflow: hidden; aspect-ratio: 3 / 4; border-radius: 8px;
+  background: #0b0c0f; box-shadow: 0 0 0 1px #ffffff12, 0 4px 10px #0007;
+  transition: box-shadow .15s, transform .15s;
+}
+.fec-look:hover .fec-look-sample { transform: translateY(-1px); box-shadow: 0 0 0 1px #ffffff30, 0 6px 14px #0009; }
+.fec-look.is-on .fec-look-sample { box-shadow: 0 0 0 2px #09090b, 0 0 0 3.5px var(--fe-amber), 0 0 18px var(--fe-amber-glow); }
+.fec-look-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; letter-spacing: .3px; }
+.fec-look.is-on .fec-look-name { color: var(--fe-amber-hi); }
+.fec-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.fec-frame-empty {
+  background:
+    radial-gradient(70% 55% at 72% 22%, #ffcf8a 0, #e0893a 22%, #8a3f1d55 48%, transparent 70%),
+    radial-gradient(60% 45% at 18% 88%, #2a8d78aa 0, transparent 70%),
+    linear-gradient(170deg, #2b3242, #12151c 60%, #0a0b0f);
+}
+.fec-frame-empty.fec-frame-alt {
+  background:
+    radial-gradient(70% 55% at 30% 30%, #9ff5dc 0, #2a8d78 30%, transparent 70%),
+    radial-gradient(60% 45% at 85% 85%, #ffb54799 0, transparent 70%),
+    linear-gradient(200deg, #1c2a34, #0d1217 60%, #08090c);
+}
+.fec-frame.is-dim { filter: brightness(.62) saturate(.9); }
+.fec-look-sample::after { /* soft glass edge */
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 1px 0 #ffffff1f, inset 0 0 0 1px #ffffff08;
+}
+
+/* Text on tiles */
+.fec-sample-text {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 1px;
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 17px; font-weight: 900; color: #fff;
+  text-shadow: 0 2px 8px #000a;
+}
+.fec-sample-text b { display: inline-block; font-weight: inherit; }
+.fec-sample-cap {
+  position: absolute; left: 0; right: 0; bottom: 16%; display: flex; justify-content: center;
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11px; font-weight: 800; color: #fff;
+}
+.fec-look-classic .fec-sample-cap span { -webkit-text-stroke: 2.5px #000; paint-order: stroke fill; }
+.fec-look-yellow .fec-sample-cap span { color: #ffe14d; -webkit-text-stroke: 2.5px #1a1200; paint-order: stroke fill; }
+.fec-look-box .fec-sample-cap span { padding: 2px 6px; border-radius: 3px; background: rgba(0, 0, 0, .62); }
+.fec-look-pop .fec-sample-cap span { -webkit-text-stroke: 2.5px #ff3d7f; paint-order: stroke fill; text-shadow: 0 0 8px #ff3d7faa; }
+.fec-look-soft .fec-sample-cap span { font-weight: 600; font-size: 10px; text-shadow: 0 1px 5px rgba(0, 0, 0, .85); }
+/* Title looks (加文字) */
+
+.fec-pop-sub { margin-top: 6px; padding-top: 12px; border-top: 1px solid #000; box-shadow: inset 0 1px 0 #ffffff0a; }
+/* Title looks (加文字) */
+.fec-text-looks { margin-top: 12px; }
+.fec-tlook-variety .fec-sample-text { color: #ffe14d; -webkit-text-stroke: 3px #1a1200; paint-order: stroke fill; font-size: 18px; }
+.fec-tlook-banner .fec-sample-text { inset: 14% 0 auto 0; }
+.fec-tlook-banner .fec-sample-text { justify-content: center; }
+.fec-tlook-banner .fec-sample-text span, .fec-tlook-banner .fec-sample-text { text-shadow: none; }
+.fec-tlook-label .fec-sample-text { inset: 8% auto auto 8%; font-size: 9px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: #0009; border: 1px solid #fff5; }
+.fec-tlook-subtitle .fec-sample-text { font-size: 12px; font-weight: 500; letter-spacing: 2px; color: #ffffffe0; }
+
+/* Transitions: still = half way; hover or selected = the whole move, looping. */
+.fec-tr .fec-frame { will-change: transform, opacity, clip-path; }
 .fec-tr-dissolve .fec-tr-b, .fec-tr-blur .fec-tr-b { opacity: .5; }
 .fec-tr-blur .fec-tr-a { filter: blur(3px); }
 .fec-tr-push .fec-tr-a { transform: translateX(-50%); }
 .fec-tr-push .fec-tr-b { transform: translateX(50%); }
 .fec-tr-wipe .fec-tr-b { clip-path: inset(0 50% 0 0); }
-.fec-tr-circle .fec-tr-b { clip-path: circle(30% at 50% 50%); }
+.fec-tr-circle .fec-tr-b { clip-path: circle(32% at 50% 50%); }
 .fec-tr-zoom .fec-tr-a { transform: scale(1.3); }
-.fec-tr-zoom .fec-tr-b { transform: scale(.7); opacity: .6; }
-.fec-tr-spin .fec-tr-b { transform: rotate(-90deg) scale(.6); opacity: .7; }
-.fec-tr-glitch .fec-tr-b { clip-path: inset(30% 0 35% 0); transform: translateX(8px); filter: hue-rotate(90deg); }
+.fec-tr-zoom .fec-tr-b { transform: scale(.75); opacity: .6; }
+.fec-tr-spin .fec-tr-b { transform: rotate(-90deg) scale(.6); opacity: .75; }
+.fec-tr-glitch .fec-tr-b { clip-path: inset(30% 0 38% 0); transform: translateX(6px); filter: hue-rotate(90deg) saturate(1.6); }
 .fec-tr-flash .fec-tr-b { opacity: 0; }
-.fec-tr-flash .fec-look-sample::after { content: ""; position: absolute; inset: 0; background: #fff; opacity: .75; }
-.fec-tr-fade .fec-tr-a { opacity: .25; }
+.fec-tr-flash .fec-look-sample::before { content: ""; position: absolute; inset: 0; z-index: 1; background: #fff; opacity: .7; }
+.fec-tr-fade .fec-tr-a { opacity: .3; }
 .fec-tr-fade .fec-tr-b { opacity: 0; }
-/* Hover: the whole transition, looping. */
-@keyframes fec-dissolve { 0%, 25% { opacity: 0 } 75%, 100% { opacity: 1 } }
-@keyframes fec-push-a { 0%, 25% { transform: translateX(0) } 75%, 100% { transform: translateX(-100%) } }
-@keyframes fec-push-b { 0%, 25% { transform: translateX(100%) } 75%, 100% { transform: translateX(0) } }
-@keyframes fec-wipe { 0%, 25% { clip-path: inset(0 100% 0 0) } 75%, 100% { clip-path: inset(0 0 0 0) } }
-@keyframes fec-circle { 0%, 25% { clip-path: circle(0% at 50% 50%) } 75%, 100% { clip-path: circle(75% at 50% 50%) } }
-@keyframes fec-zoom-a { 0%, 25% { transform: scale(1) } 75%, 100% { transform: scale(1.6) } }
-@keyframes fec-zoom-b { 0%, 25% { transform: scale(.7); opacity: 0 } 75%, 100% { transform: scale(1); opacity: 1 } }
-@keyframes fec-spin { 0%, 25% { transform: rotate(-180deg) scale(.3); opacity: 0 } 75%, 100% { transform: rotate(0) scale(1); opacity: 1 } }
-@keyframes fec-blur-a { 0%, 25% { filter: blur(0) } 75%, 100% { filter: blur(8px) } }
-@keyframes fec-blur-b { 0%, 25% { opacity: 0; filter: blur(8px) } 75%, 100% { opacity: 1; filter: blur(0) } }
+@keyframes fec-dissolve { 0%, 20% { opacity: 0 } 80%, 100% { opacity: 1 } }
+@keyframes fec-push-a { 0%, 20% { transform: translateX(0) } 80%, 100% { transform: translateX(-100%) } }
+@keyframes fec-push-b { 0%, 20% { transform: translateX(100%) } 80%, 100% { transform: translateX(0) } }
+@keyframes fec-wipe { 0%, 20% { clip-path: inset(0 100% 0 0) } 80%, 100% { clip-path: inset(0 0 0 0) } }
+@keyframes fec-circle { 0%, 20% { clip-path: circle(0% at 50% 50%) } 80%, 100% { clip-path: circle(75% at 50% 50%) } }
+@keyframes fec-zoom-a { 0%, 20% { transform: scale(1) } 80%, 100% { transform: scale(1.6) } }
+@keyframes fec-zoom-b { 0%, 20% { transform: scale(.7); opacity: 0 } 80%, 100% { transform: scale(1); opacity: 1 } }
+@keyframes fec-spin { 0%, 20% { transform: rotate(-180deg) scale(.3); opacity: 0 } 80%, 100% { transform: rotate(0) scale(1); opacity: 1 } }
+@keyframes fec-blur-a { 0%, 20% { filter: blur(0) } 80%, 100% { filter: blur(6px) } }
+@keyframes fec-blur-b { 0%, 20% { opacity: 0; filter: blur(6px) } 80%, 100% { opacity: 1; filter: blur(0) } }
 @keyframes fec-glitch {
   0%, 30% { opacity: 0; transform: none; clip-path: none; filter: none }
-  36% { opacity: 1; transform: translateX(-10px); clip-path: inset(20% 0 50% 0); filter: hue-rotate(90deg) }
-  42% { opacity: 0 } 48% { opacity: 1; transform: translateX(8px); clip-path: inset(50% 0 10% 0); filter: hue-rotate(200deg) }
+  36% { opacity: 1; transform: translateX(-8px); clip-path: inset(20% 0 50% 0); filter: hue-rotate(90deg) }
+  42% { opacity: 0 } 48% { opacity: 1; transform: translateX(6px); clip-path: inset(50% 0 10% 0); filter: hue-rotate(200deg) }
   54% { opacity: 0 } 60%, 100% { opacity: 1; transform: none; clip-path: none; filter: none }
 }
 @keyframes fec-flash-a { 0%, 35% { opacity: 1 } 50%, 100% { opacity: 0 } }
@@ -298,89 +334,99 @@ select.fec-input option { color: #111; }
 @keyframes fec-flash-w { 0%, 25% { opacity: 0 } 50% { opacity: 1 } 75%, 100% { opacity: 0 } }
 @keyframes fec-fade-a { 0%, 20% { opacity: 1 } 50%, 100% { opacity: 0 } }
 @keyframes fec-fade-b { 0%, 50% { opacity: 0 } 80%, 100% { opacity: 1 } }
-.fec-tr:hover i, .fec-tr:hover .fec-look-sample::after { animation: 1.6s ease-in-out infinite alternate; }
-.fec-tr-dissolve:hover .fec-tr-b { animation-name: fec-dissolve; }
-.fec-tr-push:hover .fec-tr-a { animation-name: fec-push-a; }
-.fec-tr-push:hover .fec-tr-b { animation-name: fec-push-b; }
-.fec-tr-wipe:hover .fec-tr-b { animation-name: fec-wipe; }
-.fec-tr-circle:hover .fec-tr-b { animation-name: fec-circle; }
-.fec-tr-zoom:hover .fec-tr-a { animation-name: fec-zoom-a; }
-.fec-tr-zoom:hover .fec-tr-b { animation-name: fec-zoom-b; }
-.fec-tr-spin:hover .fec-tr-b { animation-name: fec-spin; }
-.fec-tr-blur:hover .fec-tr-a { animation-name: fec-blur-a; }
-.fec-tr-blur:hover .fec-tr-b { animation-name: fec-blur-b; }
-.fec-tr-glitch:hover .fec-tr-b { animation-name: fec-glitch; animation-timing-function: steps(1); }
-.fec-tr-flash:hover .fec-tr-a { animation-name: fec-flash-a; }
-.fec-tr-flash:hover .fec-tr-b { animation-name: fec-flash-b; }
-.fec-tr-flash:hover .fec-look-sample::after { animation-name: fec-flash-w; }
-.fec-tr-fade:hover .fec-tr-a { animation-name: fec-fade-a; }
-.fec-tr-fade:hover .fec-tr-b { animation-name: fec-fade-b; }
-@media (prefers-reduced-motion: reduce) { .fec-tr:hover i, .fec-tr:hover .fec-look-sample::after { animation: none; } }
+.fec-tr:is(:hover, .is-on) .fec-frame, .fec-tr:is(:hover, .is-on) .fec-look-sample::before { animation: 1.8s ease-in-out infinite alternate; }
+.fec-tr-dissolve:is(:hover, .is-on) .fec-tr-b { animation-name: fec-dissolve; }
+.fec-tr-push:is(:hover, .is-on) .fec-tr-a { animation-name: fec-push-a; }
+.fec-tr-push:is(:hover, .is-on) .fec-tr-b { animation-name: fec-push-b; }
+.fec-tr-wipe:is(:hover, .is-on) .fec-tr-b { animation-name: fec-wipe; }
+.fec-tr-circle:is(:hover, .is-on) .fec-tr-b { animation-name: fec-circle; }
+.fec-tr-zoom:is(:hover, .is-on) .fec-tr-a { animation-name: fec-zoom-a; }
+.fec-tr-zoom:is(:hover, .is-on) .fec-tr-b { animation-name: fec-zoom-b; }
+.fec-tr-spin:is(:hover, .is-on) .fec-tr-b { animation-name: fec-spin; }
+.fec-tr-blur:is(:hover, .is-on) .fec-tr-a { animation-name: fec-blur-a; }
+.fec-tr-blur:is(:hover, .is-on) .fec-tr-b { animation-name: fec-blur-b; }
+.fec-tr-glitch:is(:hover, .is-on) .fec-tr-b { animation-name: fec-glitch; animation-timing-function: steps(1); }
+.fec-tr-flash:is(:hover, .is-on) .fec-tr-a { animation-name: fec-flash-a; }
+.fec-tr-flash:is(:hover, .is-on) .fec-tr-b { animation-name: fec-flash-b; }
+.fec-tr-flash:is(:hover, .is-on) .fec-look-sample::before { animation-name: fec-flash-w; }
+.fec-tr-fade:is(:hover, .is-on) .fec-tr-a { animation-name: fec-fade-a; }
+.fec-tr-fade:is(:hover, .is-on) .fec-tr-b { animation-name: fec-fade-b; }
 
 /* Effects panel */
-.fec-pop-fx { width: 500px; }
+.fec-pop-fx { width: 520px; }
+.fec-pop-trans { width: 480px; }
 .fec-defs { position: absolute; width: 0; height: 0; }
 .fec-fx-tabs { align-self: flex-start; }
 .fec-fx-tabs button { padding: 0 14px; }
-.fec-filter-grid { grid-template-columns: repeat(6, 1fr); }
-.fec-fx-grid { grid-template-columns: repeat(6, 1fr); }
+.fec-filter-grid, .fec-fx-grid { grid-template-columns: repeat(6, 1fr); }
 .fec-anim-grid { grid-template-columns: repeat(7, 1fr); }
-/* A small "photo": sky, sun, skin tone and foliage, so filters show what they do. */
-.fec-photo {
-  position: relative; overflow: hidden; display: block;
-  background:
-    radial-gradient(circle at 72% 30%, #ffe7a8 0 9%, transparent 10%),
-    radial-gradient(ellipse at 30% 92%, #3f8f3a 0 30%, transparent 31%),
-    radial-gradient(ellipse at 85% 100%, #2f6e33 0 28%, transparent 29%),
-    radial-gradient(circle at 34% 62%, #e9b48f 0 13%, transparent 14%),
-    linear-gradient(#5aa7e6, #a9d4f2 55%, #7fbf6a 56%, #4f8f45);
-}
+.fec-trans-grid { grid-template-columns: repeat(5, 1fr); }
 .fec-sliders { display: grid; gap: 6px; }
 .fec-slider { display: grid; grid-template-columns: 64px 1fr 40px; align-items: center; gap: 10px; font-size: 12px; color: var(--fe-text-dim); }
 .fec-slider em { font-style: normal; font-family: var(--fe-mono); font-size: 11px; color: var(--fe-amber); text-align: right; }
 .fec-slider[data-disabled] { opacity: .4; }
-/* Effect swatches: a glyph of what each does; hover plays it. */
-.fec-fx i { position: absolute; inset: 0; }
-.fec-fx-flash i { background: #fff; opacity: .55; }
-.fec-fx-grain i { background-image: repeating-radial-gradient(circle at 30% 30%, #0000 0 1px, #fff3 1px 2px); mix-blend-mode: overlay; }
-.fec-fx-vignette i { background: radial-gradient(ellipse, transparent 35%, #000d 100%); }
-.fec-fx-vhs i { background: repeating-linear-gradient(0deg, #0004 0 1px, transparent 1px 3px); }
-.fec-fx-vhs i::after { content: "▶"; position: absolute; left: 5px; top: 3px; font-size: 9px; color: #fff; text-shadow: 1px 0 #f0f, -1px 0 #0ff; }
-.fec-fx-letterbox i { border-top: 9px solid #000; border-bottom: 9px solid #000; }
-.fec-fx-lightleak i { background: radial-gradient(circle at 25% 30%, #ff9a3cbb, transparent 55%); mix-blend-mode: screen; }
-.fec-fx-sparkle i { background: radial-gradient(circle at 30% 35%, #fff 0 2px, transparent 3px), radial-gradient(circle at 70% 60%, #fff 0 2px, transparent 3px), radial-gradient(circle at 55% 25%, #fff 0 1.5px, transparent 2.5px); }
-.fec-fx-glitch .fec-look-sample { filter: hue-rotate(120deg) saturate(2); clip-path: inset(10% 0 20% 0); }
-@keyframes fec-k-shake { 0%, 100% { transform: translate(0) } 20% { transform: translate(-3px, 2px) } 40% { transform: translate(3px, -2px) } 60% { transform: translate(-2px, -3px) } 80% { transform: translate(2px, 3px) } }
-@keyframes fec-k-pulse { 0%, 100% { transform: scale(1) } 30% { transform: scale(1.12) } }
-@keyframes fec-k-zoom { from { transform: scale(1) } to { transform: scale(1.35) } }
-@keyframes fec-k-flash { 0%, 100% { opacity: 0 } 50% { opacity: .9 } }
-@keyframes fec-k-leak { from { transform: translateX(-30%) } to { transform: translateX(30%) } }
-@keyframes fec-k-twinkle { 0%, 100% { opacity: .2 } 50% { opacity: 1 } }
-.fec-fx-shake:hover .fec-look-sample { animation: fec-k-shake .25s linear infinite; }
-.fec-fx-pulse:hover .fec-look-sample { animation: fec-k-pulse .5s ease-out infinite; }
-.fec-fx-zoomin:hover .fec-look-sample { animation: fec-k-zoom 1.4s linear infinite alternate; }
-.fec-fx-flash:hover i { animation: fec-k-flash .5s infinite; }
-.fec-fx-lightleak:hover i { animation: fec-k-leak 1.2s ease-in-out infinite alternate; }
-.fec-fx-sparkle:hover i { animation: fec-k-twinkle .7s infinite; }
-.fec-fx-glitch:hover .fec-look-sample { animation: fec-k-shake .15s steps(2) infinite; }
-/* Text animation swatches */
-.fec-ta .fec-look-sample { display: flex; align-items: center; justify-content: center; gap: 1px; background: linear-gradient(135deg, #3a4a5e, #1d2632); }
-.fec-ta b { display: inline-block; font-size: 16px; font-weight: 900; color: #fff; }
+
+/* Effect tiles: the effect drawn over the still. */
+.fec-fx-o { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.fec-grain-o { width: 100%; height: 100%; mix-blend-mode: overlay; opacity: .55; }
+.fec-fx-flash .fec-fx-o { background: #fff; opacity: .5; }
+.fec-fx-vignette .fec-fx-o { background: radial-gradient(ellipse at center, transparent 38%, #000e 100%); }
+.fec-fx-vhs .fec-fx-o { background: repeating-linear-gradient(0deg, #0005 0 1px, transparent 1px 3px); }
+.fec-fx-vhs .fec-fx-img { filter: saturate(1.25) contrast(1.05); }
+.fec-vhs-label {
+  position: absolute; left: 7%; top: 6%; z-index: 2; font: 700 8px/1 "Courier New", monospace; font-style: normal; color: #fff;
+  text-shadow: 1px 0 #f0f, -1px 0 #0ff;
+}
+.fec-fx-letterbox .fec-fx-o { border-top: 13px solid #000; border-bottom: 13px solid #000; }
+.fec-fx-lightleak .fec-fx-o {
+  background: radial-gradient(circle at 18% 28%, #ff9a3ccc, transparent 52%), radial-gradient(circle at 85% 75%, #ff3c78aa, transparent 50%);
+  mix-blend-mode: screen;
+}
+.fec-glitch-copy { mix-blend-mode: screen; filter: hue-rotate(140deg) saturate(2.2); clip-path: inset(32% 0 40% 0); transform: translateX(5px); opacity: .9; }
+.fec-fx-glitch .fec-fx-o { background: linear-gradient(transparent 62%, #ff00a033 62% 66%, transparent 66%); }
+.fec-star { position: absolute; z-index: 2; width: 12px; height: 12px; filter: drop-shadow(0 0 3px #fff); }
+.fec-star-0 { left: 18%; top: 22%; }
+.fec-star-1 { left: 64%; top: 40%; width: 16px; height: 16px; }
+.fec-star-2 { left: 36%; top: 70%; width: 9px; height: 9px; }
+@keyframes fec-k-shake { 0%, 100% { transform: scale(1.08) translate(0) } 20% { transform: scale(1.08) translate(-3px, 2px) } 40% { transform: scale(1.08) translate(3px, -2px) } 60% { transform: scale(1.08) translate(-2px, -3px) } 80% { transform: scale(1.08) translate(2px, 3px) } }
+@keyframes fec-k-pulse { 0%, 100% { transform: scale(1) } 25% { transform: scale(1.1) } }
+@keyframes fec-k-zoom { from { transform: scale(1) } to { transform: scale(1.3) } }
+@keyframes fec-k-flash { 0%, 100% { opacity: 0 } 45% { opacity: .85 } }
+@keyframes fec-k-leak { from { transform: translateX(-25%); opacity: .5 } to { transform: translateX(25%); opacity: 1 } }
+@keyframes fec-k-twinkle { 0%, 100% { opacity: .15; transform: scale(.5) rotate(0) } 50% { opacity: 1; transform: scale(1.15) rotate(45deg) } }
+@keyframes fec-k-grain { 0% { transform: translate(0, 0) } 25% { transform: translate(-6px, 4px) } 50% { transform: translate(5px, -3px) } 75% { transform: translate(-3px, -5px) } }
+@keyframes fec-k-glitch { 0%, 100% { transform: translateX(5px); clip-path: inset(32% 0 40% 0) } 33% { transform: translateX(-6px); clip-path: inset(10% 0 70% 0) } 66% { transform: translateX(3px); clip-path: inset(60% 0 15% 0) } }
+@keyframes fec-k-bars { from { border-width: 0 } to { border-width: 13px } }
+@keyframes fec-k-scan { from { background-position: 0 0 } to { background-position: 0 12px } }
+.fec-fx-shake:is(:hover, .is-on) .fec-fx-img { animation: fec-k-shake .25s linear infinite; }
+.fec-fx-pulse:is(:hover, .is-on) .fec-fx-img { animation: fec-k-pulse .6s ease-out infinite; }
+.fec-fx-zoomin:is(:hover, .is-on) .fec-fx-img { animation: fec-k-zoom 1.6s linear infinite alternate; }
+.fec-fx-flash:is(:hover, .is-on) .fec-fx-o { animation: fec-k-flash .6s infinite; }
+.fec-fx-lightleak:is(:hover, .is-on) .fec-fx-o { animation: fec-k-leak 1.6s ease-in-out infinite alternate; }
+.fec-fx-sparkle:is(:hover, .is-on) .fec-star { animation: fec-k-twinkle 1.1s ease-in-out infinite; }
+.fec-fx-sparkle .fec-star-1 { animation-delay: .35s !important; }
+.fec-fx-sparkle .fec-star-2 { animation-delay: .7s !important; }
+.fec-fx-grain:is(:hover, .is-on) .fec-grain-o { animation: fec-k-grain .2s steps(1) infinite; }
+.fec-fx-glitch:is(:hover, .is-on) .fec-glitch-copy { animation: fec-k-glitch .3s steps(1) infinite; }
+.fec-fx-letterbox:is(:hover, .is-on) .fec-fx-o { animation: fec-k-bars 1.2s ease-out infinite alternate; }
+.fec-fx-vhs:is(:hover, .is-on) .fec-fx-o { animation: fec-k-scan .5s linear infinite; }
+
+/* Text animation tiles */
 @keyframes fec-t-type { 0%, 20% { opacity: 0 } 21%, 100% { opacity: 1 } }
 @keyframes fec-t-pop { 0% { transform: scale(0) } 60% { transform: scale(1.25) } 100% { transform: scale(1) } }
 @keyframes fec-t-rise { from { transform: translateY(14px); opacity: 0 } to { transform: none; opacity: 1 } }
 @keyframes fec-t-bounce { 0% { transform: translateY(-30px) } 50% { transform: none } 70% { transform: translateY(-8px) } 100% { transform: none } }
 @keyframes fec-t-blur { from { filter: blur(6px); opacity: 0 } to { filter: none; opacity: 1 } }
 @keyframes fec-t-wave { 0%, 100% { transform: none } 50% { transform: translateY(-6px) } }
-.fec-ta:hover b { animation: .9s ease-out infinite; }
-.fec-ta-typewriter:hover b { animation-name: fec-t-type; animation-timing-function: steps(1); }
-.fec-ta-pop:hover b { animation-name: fec-t-pop; animation-delay: 0s !important; }
-.fec-ta-rise:hover b { animation-name: fec-t-rise; animation-delay: 0s !important; }
-.fec-ta-bounce:hover b { animation-name: fec-t-bounce; animation-delay: 0s !important; }
-.fec-ta-blurin:hover b { animation-name: fec-t-blur; animation-delay: 0s !important; }
-.fec-ta-charpop:hover b { animation-name: fec-t-pop; }
-.fec-ta-wave:hover b { animation-name: fec-t-wave; animation-duration: .6s; }
-@media (prefers-reduced-motion: reduce) { .fec-fx:hover *, .fec-ta:hover b { animation: none !important; } }
+.fec-ta:is(:hover, .is-on) b { animation: 1s ease-out infinite; }
+.fec-ta-typewriter:is(:hover, .is-on) b { animation-name: fec-t-type; animation-timing-function: steps(1); }
+.fec-ta-pop:is(:hover, .is-on) b { animation-name: fec-t-pop; animation-delay: 0s !important; }
+.fec-ta-rise:is(:hover, .is-on) b { animation-name: fec-t-rise; animation-delay: 0s !important; }
+.fec-ta-bounce:is(:hover, .is-on) b { animation-name: fec-t-bounce; animation-delay: 0s !important; }
+.fec-ta-blurin:is(:hover, .is-on) b { animation-name: fec-t-blur; animation-delay: 0s !important; }
+.fec-ta-charpop:is(:hover, .is-on) b { animation-name: fec-t-pop; }
+.fec-ta-wave:is(:hover, .is-on) b { animation-name: fec-t-wave; animation-duration: .6s; }
+@media (prefers-reduced-motion: reduce) { .fec-look * { animation: none !important; } }
 
 /* Per-cut list */
 .fec-cuts { display: flex; flex-direction: column; gap: 5px; max-height: 210px; overflow: auto; margin-top: 2px; padding-top: 10px; border-top: 1px solid #000; box-shadow: inset 0 1px 0 #ffffff0a; }
@@ -390,12 +436,6 @@ select.fec-input option { color: #111; }
 .fec-cut-ids { color: var(--fe-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--fe-mono); font-size: 11px; }
 .fec-cut .fec-input { height: 28px; font-size: 12px; padding: 0 8px; }
 
-.fec-text-looks { margin-top: 12px; }
-.fec-tlook-title .fec-look-sample span { font-size: 18px; font-weight: 900; text-shadow: 0 2px 8px #0009; }
-.fec-tlook-variety .fec-look-sample span { color: #ffe14d; font-weight: 900; -webkit-text-stroke: 3px #1a1200; paint-order: stroke fill; }
-.fec-tlook-banner .fec-look-sample span { padding: 2px 8px; border-radius: 5px; background: #ff3d5a; font-weight: 900; font-size: 15px; }
-.fec-tlook-label .fec-look-sample span { padding: 1px 8px; border-radius: 99px; background: #0008; border: 1px solid #fff5; font-size: 12px; font-weight: 700; }
-.fec-tlook-subtitle .fec-look-sample span { font-size: 14px; font-weight: 500; letter-spacing: 2px; opacity: .88; }
 .fec-look-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fe-text-dim); }
 .fec-look-row .fec-seg button { height: 24px; padding: 0 9px; }
 
@@ -504,3 +544,4 @@ select.fec-input option { color: #111; }
 /* The right-hand controls never squeeze their labels. */
 .fec-seg button, .fec-export, .fec-lang { white-space: nowrap; flex-shrink: 0; }
 .fec-seg { flex-shrink: 0; }
+.fec-tlook-banner .fec-sample-text > span { padding: 3px 9px; border-radius: 5px; background: #ff3d5a; font-size: 13px; box-shadow: 0 3px 8px #0008; }
