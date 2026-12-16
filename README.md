@@ -10,7 +10,22 @@ Local-first · Chinese-first · MCP built in · Built on <a href="https://github
 </p>
 
 > [!IMPORTANT]
-> **FuturEvoCut is in early development and is not usable yet.** This repository holds the plan and the first scaffolding. Star or watch it to follow along.
+> **FuturEvoCut is in early development (pre-alpha).** The editor runs, opens a 9:16 project, previews and exports MP4, with a first Chinese UI. Simple mode, Chinese captions and the MCP server are next. Star or watch to follow along.
+
+<p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut editor with Chinese UI, a 9:16 project open" width="860"></p>
+
+## Try it
+
+Needs [Node.js](https://nodejs.org) 22.19+ and [FFmpeg](https://ffmpeg.org).
+
+```bash
+git clone https://github.com/FuturEvoLab/futurevocut.git
+cd futurevocut
+npm install
+npm start -- my-video
+```
+
+This creates a 9:16 project in `my-video/` and opens the editor at http://localhost:4646. Options: `--landscape` for 16:9, `--port <n>`, `--no-open`. Switch between Chinese and English in the top bar.
 
 ## Why
 
@@ -34,10 +49,14 @@ Local-first · Chinese-first · MCP built in · Built on <a href="https://github
 
 ## Roadmap
 
-- [ ] **Phase 0** — Run HyperFrames Studio inside a FuturEvoCut shell; project scaffolding
+- [x] **Phase 0** — HyperFrames Studio inside a FuturEvoCut shell; one-command start; 9:16 by default; first Chinese UI; analytics off
 - [ ] **Phase 1** — Simple mode (media · text · audio · captions · export), Chinese UI, 9:16 presets, Chinese speech-to-captions
 - [ ] **Phase 2** — Local MCP server: people and agents edit the same project; import CapCut / JianYing drafts
 - [ ] **Phase 3** — Template library, platform publish packs, upstream contributions to HyperFrames
+
+## Privacy
+
+FuturEvoCut runs on your computer. It turns off HyperFrames Studio's usage analytics and feedback prompts, and does not show or load HeyGen's desktop-app promotions. One known gap: new projects load the GSAP animation library from a public CDN (cdn.jsdelivr.net); bundling it locally is on the Phase 1 list.
 
 ## Built on HyperFrames
 
@@ -45,7 +64,7 @@ FuturEvoCut uses the open-source [HyperFrames](https://github.com/heygen-com/hyp
 
 ## Contributing
 
-Ideas and feedback are welcome in [Issues](../../issues). Code contributions will open once Phase 0 lands.
+Ideas, bug reports and pull requests are welcome. For anything larger than a small fix, open an [issue](../../issues) first so we can agree on the approach.
 
 ## License
 

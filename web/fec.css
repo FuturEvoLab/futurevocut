@@ -1,0 +1,26 @@
+html, body, #root { height: 100%; margin: 0; }
+.fec-root { display: flex; flex-direction: column; height: 100%; }
+.fec-bar {
+  display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 12px; flex: none;
+  background: #0e0f13; color: #e8e8ea; font: 12px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.fec-brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; letter-spacing: .2px; }
+.fec-tag { color: #9a9ca3; }
+.fec-spacer { flex: 1; }
+.fec-credit { color: #9a9ca3; text-decoration: none; }
+.fec-credit:hover { color: #fff; }
+/* The editor fills the rest; its own layout assumes the whole viewport, so give it a positioned box. */
+.fec-main { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.fec-lang {
+  border: 1px solid #34363d; background: transparent; color: #e8e8ea; border-radius: 6px;
+  height: 22px; padding: 0 8px; font: inherit; cursor: pointer;
+}
+.fec-lang:hover { background: #22242a; }
+
+/* HyperFrames' own logo and its prompts to install HeyGen's desktop app:
+   FuturEvoCut is not HyperFrames and does not advertise HeyGen's products. */
+.fec-main span[aria-label="HyperFrames"],
+[data-testid="header-open-in-desktop"],
+[data-testid="desktop-app-card"],
+[data-testid="empty-inspector-desktop-options"],
+[data-testid="catalog-desktop-upsell"] { display: none !important; }

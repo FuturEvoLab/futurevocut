@@ -10,7 +10,22 @@
 </p>
 
 > [!IMPORTANT]
-> **FuturEvoCut 还在早期开发阶段，目前还不能用。** 这个仓库里放的是规划和最初的框架。点 Star 或 Watch 可以关注进展。
+> **FuturEvoCut 还在早期开发阶段（pre-alpha）。** 编辑器已经能跑：打开 9:16 竖屏工程、预览、导出 MP4，有了第一版中文界面。简易模式、中文字幕和 MCP 服务是下一步。点 Star 或 Watch 关注进展。
+
+<p align="center"><img src="docs/screenshot-zh.png" alt="FuturEvoCut 中文界面，打开了一个 9:16 竖屏工程" width="860"></p>
+
+## 试用
+
+需要 [Node.js](https://nodejs.org) 22.19 以上版本和 [FFmpeg](https://ffmpeg.org)。
+
+```bash
+git clone https://github.com/FuturEvoLab/futurevocut.git
+cd futurevocut
+npm install
+npm start -- my-video
+```
+
+会在 `my-video/` 里新建一个 9:16 竖屏工程，并在 http://localhost:4646 打开编辑器。可选参数：`--landscape` 横屏 16:9、`--port <端口>`、`--no-open` 不自动打开浏览器。顶栏可以切换中文 / English。
 
 ## 为什么做这个
 
@@ -34,10 +49,14 @@
 
 ## 路线图
 
-- [ ] **阶段 0**：在 FuturEvoCut 外壳里跑起 HyperFrames Studio，搭好项目框架
+- [x] **阶段 0**：FuturEvoCut 外壳里跑起 HyperFrames Studio；一条命令启动；默认 9:16；第一版中文界面；关闭使用统计
 - [ ] **阶段 1**：简易模式（素材 · 文字 · 音频 · 字幕 · 导出）、中文界面、9:16 预设、中文语音转字幕
 - [ ] **阶段 2**：本地 MCP 服务，人和 AI 改同一个工程；导入剪映 / CapCut 草稿
 - [ ] **阶段 3**：模板库、各平台发布素材包、向 HyperFrames 官方贡献代码
+
+## 隐私
+
+FuturEvoCut 在你自己的电脑上运行。它关闭了 HyperFrames Studio 的使用统计和反馈弹窗，也不显示、不加载 HeyGen 桌面应用的推广内容。目前已知的一个例外：新工程会从公共 CDN（cdn.jsdelivr.net）加载 GSAP 动画库，改成本地打包已列入阶段 1。
 
 ## 基于 HyperFrames 构建
 
@@ -45,7 +64,7 @@ FuturEvoCut 的编辑器、播放器和渲染器使用开源的 [HyperFrames](ht
 
 ## 参与
 
-想法和反馈欢迎提到 [Issues](../../issues)。阶段 0 完成后开放代码贡献。
+欢迎提想法、报问题和提交 PR。比小修复更大的改动，请先开一个 [Issue](../../issues) 讨论做法。
 
 ## 许可证
 

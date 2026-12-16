@@ -1,0 +1,58 @@
+{
+  "name": "futurevocut",
+  "version": "0.0.1",
+  "description": "Open-source CapCut alternative that people and AI agents can both edit. Built on HyperFrames.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "FuturEvoLab",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FuturEvoLab/futurevocut.git"
+  },
+  "homepage": "https://github.com/FuturEvoLab/futurevocut",
+  "keywords": [
+    "video-editor",
+    "capcut-alternative",
+    "ai-video-editor",
+    "mcp",
+    "hyperframes",
+    "local-first"
+  ],
+  "bin": {
+    "futurevocut": "bin/futurevocut.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "start": "node bin/futurevocut.mjs",
+    "typecheck": "tsc --noEmit",
+    "prepare": "vite build"
+  },
+  "dependencies": {
+    "@hyperframes/studio": "^0.10.46",
+    "hyperframes": "^0.10.46",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}
