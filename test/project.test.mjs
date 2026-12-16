@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { parseSourceDocument } from "@hyperframes/studio-server";
+import {
+  addMedia,
+  addText,
+  bringIntoProject,
+  captionsHtml,
+  createProjectApi,
+  emptyStarterProject,
+  getCaptions,
+  getProject,
+  phrasesFromTranscript,
+  removeClip,
+  setCanvas,
+  setCaptions,
+  splitClip,
+  updateClip,
+} from "../src/project.mjs";
+import { STARTER_HTML, fakeHyperFrames, makeTestVideo } from "./helpers.mjs";
+
+describe("phrasesFromTranscript", () => {
+  test("turns Traditional into Simplified and splits at punctuation", () => {
+    const out = phrasesFromTranscript([{ text: "大家好，歡迎使用開源視頻剪輯器。", start: 0, end: 3 }]);
+    assert.deepEqual(
+      out.map((p) => p.text),
+      ["大家好", "欢迎使用开源视频剪辑器"],
+    );
+    assert.equal(out[0].start, 0);
+    assert.equal(out.at(-1).end, 3);
+  });
+
+  test("cuts long runs to 12 characters and shares time by length", () => {
+    const out = phrasesFromTranscript([{ text: "一二三四五六七八九十一二三四五六", start: 10, end: 14 }]);
+    assert.deepEqual(
+      out.map((p) => p.text.length),
+      [12, 4],
+    );
+    assert.equal(out[0].end, 13);
+  });
+
+  test("drops music and empty segments", () => {
+    assert.deepEqual(phrasesFromTranscript([{ text: "♪", start: 0, end: 1 }, { text: " ", start: 1, end: 2 }]), []);
+  });
+});
+
+test("emptyStarterProject removes only the template's placeholder title", () => {
+  const out = emptyStarterProject(STARTER_HTML);
+  const doc = parseSourceDocument(out).document;
+  assert.equal(doc.getElementById("title"), null);
+  assert.equal(doc.getElementById("root").getAttribute("data-duration"), "1");
+  assert.equal(emptyStarterProject(out), null, "a second call leaves the project alone");
+});
+
+describe("project edits", () => {
+  let hf;
+  let api;
+  before(async () => {
+    hf = await fakeHyperFrames({ html: emptyStarterProject(STARTER_HTML) });
+    api = createProjectApi(hf);
+  });
+  after(() => hf.close());
+
+  test("add, restyle, split and remove text; the video length follows the clips", async () => {
+    const added = await addText(api, { text: "开源剪映平替", start: 1, duration: 4 });
+    assert.equal(added.id, "text-1");
+    let project = await getProject(api);
+    assert.equal(project.duration, 5);
+    assert.equal(project.clips[0].text, "开源剪映平替");
+
+    const styled = await updateClip(api, "text-1", { text: "人和 AI 一起剪", style: { top: "30%", fontSize: "96px" } });
+    assert.match(styled.style, /top: 30%/);
+    assert.match(styled.style, /font-size: 96px/);
+    assert.equal(styled.text, "人和 AI 一起剪");
+
+    const { first, second } = await splitClip(api, "text-1", 3);
+    assert.deepEqual([first.start, first.end, second.start, second.end], [1, 3, 3, 5]);
+    assert.equal(second.id, "text-2");
+
+    await removeClip(api, "text-2");
+    project = await getProject(api);
+    assert.equal(project.clips.length, 1);
+    assert.equal(project.duration, 3, "the video shrinks when its last clip goes");
+  });
+
+  test("refuses bad edits with a clear message", async () => {
+    await assert.rejects(updateClip(api, "nope-1", { start: 1 }), /没有 id 为「nope-1」/);
+    await assert.rejects(updateClip(api, "text-1", { volume: 1 }), /只有视频和音频/);
+    await assert.rejects(updateClip(api, "text-1", { style: { color: "red; background: url(x)" } }), /不能包含/);
+    await assert.rejects(splitClip(api, "text-1", 99), /分割点要在片段内部/);
+  });
+
+  test("canvas presets resize the page and full-frame clips", async () => {
+    const r = await setCanvas(api, "horizontal");
+    assert.deepEqual([r.width, r.height], [1920, 1080]);
+    const html = await hf.readIndex();
+    assert.match(html, /data-width="1920"/);
+    assert.match(html, /width=1920, height=1080/);
+    assert.match(html, /width: 1920px/);
+    await assert.rejects(setCanvas(api, "tiktok-huge"), /没有这个画布预设/);
+    await setCanvas(api, "vertical");
+  });
+
+  test("a video from elsewhere is copied in and placed with its sound", async () => {
+    const mediaDir = await mkdtemp(join(tmpdir(), "fec-media-"));
+    const video = await makeTestVideo(mediaDir, 2);
+    const rel = await bringIntoProject(api, video);
+    assert.match(rel, /^assets\/clip(-\d+)?\.mp4$/);
+    const clip = await addMedia(api, { path: rel, start: 0 });
+    assert.equal(clip.kind, "video");
+    assert.ok(Math.abs(clip.duration - 2) < 0.1, `duration ${clip.duration}`);
+    const project = await getProject(api);
+    const v = project.clips.find((c) => c.id === clip.id);
+    assert.equal(v.muted, false, "video with sound is not muted");
+
+    const halves = await splitClip(api, clip.id, 0.5);
+    assert.equal(halves.second.mediaStart, 0.5, "the second half starts later in the file");
+    await updateClip(api, halves.second.id, { speed: 2, volume: 0.5 });
+    const after = (await getProject(api)).clips.find((c) => c.id === halves.second.id);
+    assert.equal(after.speed, 2);
+    assert.equal(after.volume, 0.5);
+    await assert.rejects(bringIntoProject(api, "/no/such/file.mp4"), /找不到文件/);
+    await rm(mediaDir, { recursive: true, force: true });
+  });
+
+  test("captions can be read and rewritten", async () => {
+    assert.deepEqual((await getCaptions(api)).phrases, []);
+    await assert.rejects(setCaptions(api, [{ text: "x", start: 0, end: 1 }]), /还没有字幕/);
+    await api.writeText(
+      "compositions/captions.html",
+      captionsHtml({ phrases: [{ text: "剪机器", start: 0, end: 1 }], width: 1080, height: 1920, duration: 1 }),
+    );
+    assert.equal((await getCaptions(api)).phrases[0].text, "剪机器");
+    await setCaptions(api, [
+      { text: "第二句", start: 1, end: 2 },
+      { text: "剪辑器", start: 0, end: 1 },
+    ]);
+    const { phrases } = await getCaptions(api);
+    assert.deepEqual(
+      phrases.map((p) => p.text),
+      ["剪辑器", "第二句"],
+      "sorted by time",
+    );
+    await assert.rejects(setCaptions(api, [{ text: "坏", start: 2, end: 1 }]), /时间不对/);
+  });
+
+  test("edits made together become one history entry with the right author", async () => {
+    await api.asHistoryEntry({ kind: "agent", name: "Claude Code" }, "加标题", () => addText(api, { text: "标题" }));
+    const entry = hf.history.at(-1);
+    assert.deepEqual(entry.who, { kind: "agent", name: "Claude Code" });
+    assert.equal(entry.label, "加标题");
+  });
+});

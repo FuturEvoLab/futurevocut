@@ -633,7 +633,7 @@ export function phrasesFromTranscript(words) {
   return phrases;
 }
 
-function captionsHtml({ phrases, width, height, duration }) {
+export function captionsHtml({ phrases, width, height, duration }) {
   const portrait = height > width;
   const bottom = portrait ? Math.round(height * 0.22) : Math.round(height * 0.09);
   const size = portrait ? 66 : 54;

@@ -38,7 +38,8 @@
     "dev": "vite build --watch",
     "start": "node bin/futurevocut.mjs",
     "typecheck": "tsc --noEmit",
-    "prepare": "vite build"
+    "prepare": "vite build",
+    "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
     "@hyperframes/studio": "^0.10.46",
