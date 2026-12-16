@@ -50,7 +50,7 @@ describe("MCP server", () => {
   test("offers the editing tools and tells the agent how to work", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    for (const name of ["get_project", "view_frame", "add_text", "update_clip", "split_clip", "make_captions", "undo"]) {
+    for (const name of ["get_project", "view_frame", "add_text", "update_clip", "split_clip", "make_captions", "remove_pauses", "set_caption_style", "undo"]) {
       assert.ok(names.includes(name), `missing ${name}`);
     }
     assert.match(client.getInstructions(), /get_project first/);

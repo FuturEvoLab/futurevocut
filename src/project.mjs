@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { parseSourceDocument, serializeSourceDocument } from "@hyperframes/studio-server";
 import { Converter } from "opencc-js/t2cn";
 
-import { transcribe } from "./asr.mjs";
+import { detectSpeech, transcribe } from "./asr.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -368,7 +368,28 @@ export async function addMedia(api, { path, start = 0 }) {
 }
 
 /** A line of text on the video at `start`, for `duration` seconds. */
-export async function addText(api, { text = "双击编辑文字", start = 0, duration = 3 }) {
+/** Text looks for titles and labels. Each is plain CSS, so it can be changed afterwards. */
+export const TEXT_STYLES = {
+  title: { label: "大标题", css: ["top: 40%", "color: #ffffff", "font-size: 96px", "font-weight: 900", "text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55)"] },
+  variety: {
+    label: "综艺描边",
+    css: ["top: 30%", "color: #ffe14d", "font-size: 108px", "font-weight: 900", "-webkit-text-stroke: 16px #1a1200", "paint-order: stroke fill", "text-shadow: 0 8px 0 rgba(0, 0, 0, 0.35)"],
+  },
+  banner: {
+    label: "标题条",
+    css: ["top: 12%", "left: 50%", "right: auto", "transform: translateX(-50%)", "width: max-content", "max-width: 86%", "padding: 18px 40px", "border-radius: 18px",
+      "background: #ff3d5a", "color: #ffffff", "font-size: 64px", "font-weight: 900", "box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35)"],
+  },
+  label: {
+    label: "角标",
+    css: ["top: 6%", "left: 6%", "right: auto", "width: max-content", "padding: 10px 26px", "border-radius: 999px", "background: rgba(0, 0, 0, 0.55)",
+      "color: #ffffff", "font-size: 40px", "font-weight: 700", "text-align: left", "border: 2px solid rgba(255, 255, 255, 0.35)"],
+  },
+  subtitle: { label: "副标题", css: ["top: 52%", "color: rgba(255, 255, 255, 0.88)", "font-size: 54px", "font-weight: 500", "letter-spacing: 4px", "text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6)"] },
+};
+
+export async function addText(api, { text = "双击编辑文字", start = 0, duration = 3, look = "title" }) {
+  if (!TEXT_STYLES[look]) throw new Error(`文字样式只能是：${Object.keys(TEXT_STYLES).join(" / ")}`);
   start = Math.max(0, Math.round(start * 100) / 100);
   return api.editIndex((doc) => {
     ensureChineseFont(doc);
@@ -384,26 +405,33 @@ export async function addText(api, { text = "双击编辑文字", start = 0, dur
     el.setAttribute(
       "style",
       [
-        "position: absolute",
-        "left: 0",
-        "right: 0",
-        "top: 42%",
-        "text-align: center",
-        "color: #ffffff",
-        "font-size: 84px",
-        "font-weight: 800",
-        `font-family: "${FONT_FAMILY}", sans-serif`,
-        "line-height: 1.2",
-        "padding: 0 6%",
-        "text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55)",
+        ...mergeCss(
+          [
+            "position: absolute",
+            "left: 0",
+            "right: 0",
+            "text-align: center",
+            `font-family: "${FONT_FAMILY}", sans-serif`,
+            "line-height: 1.2",
+            "padding: 0 6%",
+          ],
+          TEXT_STYLES[look].css,
+        ),
         `z-index: ${z}`,
       ].join("; "),
     );
     el.textContent = text;
     root.appendChild(el);
     ensureRootCovers(root, start + duration);
-    return { id: el.getAttribute("id"), start, duration, track };
+    return { id: el.getAttribute("id"), start, duration, track, look };
   });
+}
+
+/** Base declarations overridden by a look's declarations of the same property. */
+function mergeCss(base, over) {
+  const map = new Map();
+  for (const d of [...base, ...over]) map.set(d.slice(0, d.indexOf(":")).trim(), d);
+  return [...map.values()];
 }
 
 // ── Clips ────────────────────────────────────────────────────────────────────
@@ -907,4 +935,110 @@ export async function setCaptionLook(api, change = {}) {
     existing.version,
   );
   return { look, label: `${CAPTION_STYLES[look.preset].label} · ${CAPTION_POSITIONS[look.position]} · ${CAPTION_SIZES[look.size]}` };
+}
+
+// ── Cutting out pauses (CapCut's 智能剪口播) ───────────────────────────────────
+/**
+ * Which parts of [from, to) (seconds in the file) to keep: the speech, with `pad`
+ * seconds around it, joined across pauses shorter than `minPause`.
+ */
+export function keepIntervals(speech, from, to, { minPause = 0.4, pad = 0.12 } = {}) {
+  const parts = speech
+    .map((s) => ({ start: Math.max(from, s.start - pad), end: Math.min(to, s.end + pad) }))
+    .filter((s) => s.end - s.start > 0.05)
+    .sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const p of parts) {
+    const last = out.at(-1);
+    if (last && p.start - last.end < minPause) last.end = Math.max(last.end, p.end);
+    else out.push({ ...p });
+  }
+  return out.map((p) => ({ start: round2(p.start), end: round2(p.end) }));
+}
+
+/**
+ * Cut the pauses out of one clip with speech and close the gaps. Clips after it
+ * move up, text over it follows its words, and captions are retimed rather than
+ * recognised again.
+ */
+export async function removePauses(
+  api,
+  { clipId, minPause = 0.4, pad = 0.12, detect = detectSpeech } = {},
+  onProgress = () => {},
+  commit = (w) => w(),
+) {
+  const sound = await listSoundClips(api);
+  const clip = clipId ? sound.find((c) => c.id === clipId) : sound.sort((a, b) => a.start - b.start)[0];
+  if (!clip) throw new Error(clipId ? `没有 id 为「${clipId}」的带声音片段` : "时间轴上还没有带声音的视频或音频");
+  const rate = clip.speed || 1;
+  const facts = clip.duration === null ? await probeMedia(api.inside(clip.src)) : null;
+  const duration = clip.duration ?? (facts.duration ?? 0) - clip.mediaStart;
+  const from = clip.mediaStart;
+  const to = from + duration * rate;
+
+  const speech = await detect(api.inside(clip.src), onProgress);
+  const keep = keepIntervals(speech, from, to, { minPause, pad });
+  if (keep.length === 0) throw new Error("这个片段里没有检测到说话");
+  const kept = keep.reduce((n, k) => n + (k.end - k.start), 0) / rate;
+  const removed = round2(duration - kept);
+  if (removed < 0.1) return { removedSeconds: 0, pieces: 1, message: "没有需要去掉的停顿" };
+
+  const clipEnd = clip.start + duration;
+  /** Where a moment on the old timeline lands on the new one. */
+  const map = (t) => {
+    if (t <= clip.start) return t;
+    if (t >= clipEnd) return round2(t - removed);
+    const f = from + (t - clip.start) * rate;
+    let at = clip.start;
+    for (const k of keep) {
+      if (f < k.start) return round2(at);
+      if (f <= k.end) return round2(at + (f - k.start) / rate);
+      at += (k.end - k.start) / rate;
+    }
+    return round2(at);
+  };
+  onProgress(`去掉 ${removed} 秒停顿…`);
+
+  return commit(async () => {
+    const pieces = await api.editIndex((doc) => {
+      const { root, el } = clipById(doc, clip.id);
+      // Everything else on the timeline follows the new times.
+      for (const other of timedClips(root)) {
+        if (other === el || other.getAttribute("id") === "captions") continue;
+        const s = num(other.getAttribute("data-start"));
+        const d = num(other.getAttribute("data-duration"), 0);
+        if (s + (d || 0) <= clip.start) continue;
+        const ns = map(s);
+        other.setAttribute("data-start", String(ns));
+        if (d > 0) other.setAttribute("data-duration", String(Math.max(0.1, round2(map(s + d) - ns))));
+      }
+      const made = [];
+      let at = clip.start;
+      keep.forEach((k, i) => {
+        const piece = i === 0 ? el : el.cloneNode(true);
+        if (i > 0) {
+          piece.setAttribute("id", uniqueId(doc, String(el.getAttribute("id")).replace(/-\d+$/, "") || "clip"));
+          made.at(-1).after(piece);
+        }
+        piece.setAttribute("data-start", String(round2(at)));
+        piece.setAttribute("data-media-start", String(k.start));
+        piece.setAttribute("data-duration", String(round2((k.end - k.start) / rate)));
+        made.push(piece);
+        at += (k.end - k.start) / rate;
+      });
+      const captions = doc.getElementById("captions");
+      if (captions) captions.setAttribute("data-duration", String(Math.max(0.1, map(num(captions.getAttribute("data-duration"))))));
+      ensureRootCovers(root, 0);
+      return made.map((p) => p.getAttribute("id"));
+    });
+    // Captions keep their words; only their times move.
+    const { phrases } = await getCaptions(api);
+    if (phrases.length) {
+      const moved = phrases
+        .map((p) => ({ text: p.text, start: map(p.start), end: map(p.end) }))
+        .filter((p) => p.end - p.start >= 0.08);
+      await setCaptions(api, moved);
+    }
+    return { removedSeconds: removed, pieces: pieces.length, clips: pieces, length: (await projectSummary(api)).duration };
+  });
 }

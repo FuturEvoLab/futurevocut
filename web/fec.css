@@ -241,6 +241,12 @@ select.fec-input option { color: #111; }
 .fec-look-box .fec-look-sample span { padding: 2px 7px; border-radius: 4px; background: rgba(0, 0, 0, .62); }
 .fec-look-pop .fec-look-sample span { -webkit-text-stroke: 3px #ff3d7f; paint-order: stroke fill; text-shadow: 0 0 10px #ff3d7faa; }
 .fec-look-soft .fec-look-sample span { font-size: 14px; font-weight: 600; text-shadow: 0 1px 6px rgba(0, 0, 0, .8); }
+.fec-text-looks { margin-top: 12px; }
+.fec-tlook-title .fec-look-sample span { font-size: 18px; font-weight: 900; text-shadow: 0 2px 8px #0009; }
+.fec-tlook-variety .fec-look-sample span { color: #ffe14d; font-weight: 900; -webkit-text-stroke: 3px #1a1200; paint-order: stroke fill; }
+.fec-tlook-banner .fec-look-sample span { padding: 2px 8px; border-radius: 5px; background: #ff3d5a; font-weight: 900; font-size: 15px; }
+.fec-tlook-label .fec-look-sample span { padding: 1px 8px; border-radius: 99px; background: #0008; border: 1px solid #fff5; font-size: 12px; font-weight: 700; }
+.fec-tlook-subtitle .fec-look-sample span { font-size: 14px; font-weight: 500; letter-spacing: 2px; opacity: .88; }
 .fec-look-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fe-text-dim); }
 .fec-look-row .fec-seg button { height: 24px; padding: 0 9px; }
 

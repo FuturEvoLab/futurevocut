@@ -52,6 +52,13 @@ export const IconCaptions = ({ size }: P) => (
   </svg>
 );
 
+export const IconTrim = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M3 12h3l1.5-5 2 10 2-7 1.5 2H14" />
+    <path d="M17 7l4 10M21 7l-4 10" opacity=".75" />
+  </svg>
+);
+
 export const IconCanvas = ({ size }: P) => (
   <svg {...base(size)}>
     <rect x="7" y="3" width="10" height="18" rx="2" />

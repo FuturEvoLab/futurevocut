@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Lang } from "./i18n";
-import { IconCanvas, IconCaptions, IconExport, IconImport, IconText, LogoMark } from "./icons";
+import { IconCanvas, IconCaptions, IconExport, IconImport, IconText, IconTrim, LogoMark } from "./icons";
 
 // FuturEvoCut's deck: brand, project readout, the CapCut-style quick actions (import media,
 // add text, captions, canvas size, export), status, mode and language. The buttons call
@@ -15,6 +15,7 @@ type ProjectInfo = {
   duration: number;
   clipCount: number;
   presets: Preset[];
+  textStyles: Choice[];
   engines: Engine[];
 };
 type SoundClip = { id: string; src: string; kind: string };
@@ -62,8 +63,10 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [status, setStatus] = useState<{ text: string; tone: Tone }>({ text: "就绪", tone: "idle" });
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<"text" | "captions" | null>(null);
+  const [open, setOpen] = useState<"text" | "captions" | "pauses" | null>(null);
   const [textValue, setTextValue] = useState("");
+  const [textLook, setTextLook] = useState("title");
+  const [minPause, setMinPause] = useState(0.4);
   const [clips, setClips] = useState<SoundClip[]>([]);
   const [clipId, setClipId] = useState("");
   const [engine, setEngine] = useState(() => localStorage.getItem(ENGINE_KEY) ?? "whisper");
@@ -178,8 +181,29 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
     setOpen(null);
     setTextValue("");
     await run("加文字", async () => {
-      await fecApi("text", { text, start: playhead(), duration: 3 });
+      await fecApi("text", { text, start: playhead(), duration: 3, look: textLook });
       return "已添加文字（3 秒），可在右侧「设计」里改样式";
+    });
+  }
+
+  async function openPauses() {
+    if (open === "pauses") return setOpen(null);
+    setOpen("pauses");
+    try {
+      setClips((await fecApi<{ clips: SoundClip[] }>("sound-clips")).clips);
+    } catch {
+      setClips([]);
+    }
+  }
+
+  async function cutPauses() {
+    setOpen(null);
+    await run("去掉停顿", async () => {
+      const r = await fecApi<{ removedSeconds: number; pieces: number; message?: string }>("remove-pauses", {
+        clipId: clipId || undefined,
+        minPause,
+      });
+      return r.removedSeconds ? `去掉了 ${r.removedSeconds} 秒停顿，分成 ${r.pieces} 段，可以撤销` : (r.message ?? "没有需要去掉的停顿");
     });
   }
 
@@ -293,7 +317,7 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
             {zh ? "加文字" : "Text"}
           </button>
           {open === "text" && (
-            <div className="fec-pop">
+            <div className="fec-pop fec-pop-wide">
               <div className="fec-pop-title">{zh ? "在播放头处加文字" : "Text at the playhead"}</div>
               <div className="fec-pop-row">
                 <input
@@ -308,6 +332,68 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                   {zh ? "添加" : "Add"}
                 </button>
               </div>
+              <div className="fec-looks fec-text-looks">
+                {info?.textStyles.map((s) => (
+                  <button
+                    key={s.key}
+                    className={`fec-look fec-tlook-${s.key}${textLook === s.key ? " is-on" : ""}`}
+                    onClick={() => setTextLook(s.key)}
+                    title={s.label}
+                  >
+                    <span className="fec-look-sample">
+                      <span>标题</span>
+                    </span>
+                    <span className="fec-look-name">{s.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="fec-pop-wrap">
+          <button className={`fec-tool${open === "pauses" ? " is-on" : ""}`} disabled={disabled} onClick={openPauses}>
+            <IconTrim />
+            {zh ? "去停顿" : "Cut pauses"}
+          </button>
+          {open === "pauses" && (
+            <div className="fec-pop fec-pop-wide">
+              <div className="fec-pop-title">{zh ? "智能剪口播：去掉说话间的停顿" : "Cut the pauses between speech"}</div>
+              {clips.length === 0 ? (
+                <p className="fec-note">时间轴上还没有带声音的视频或音频，先导入素材。</p>
+              ) : (
+                <>
+                  <label className="fec-field">
+                    <span>剪哪段</span>
+                    <select className="fec-input" value={clipId} onChange={(e) => setClipId(e.target.value)}>
+                      <option value="">第一段有声音的片段</option>
+                      {clips.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.id} · {c.src.split("/").pop()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="fec-look-row">
+                    <span>停顿超过</span>
+                    <div className="fec-seg">
+                      {[0.3, 0.4, 0.6, 1].map((v) => (
+                        <button key={v} className={minPause === v ? "is-on" : ""} onClick={() => setMinPause(v)}>
+                          {v} 秒
+                        </button>
+                      ))}
+                    </div>
+                    <span>就剪掉</span>
+                  </div>
+                  <p className="fec-note">
+                    <span className="fec-chip">LOCAL</span>
+                    在你的电脑上分析声音。上面的文字和字幕会跟着说话的位置移动，后面的片段自动往前接上。
+                  </p>
+                  <button className="fec-btn fec-btn-primary fec-btn-block" onClick={cutPauses}>
+                    去掉停顿
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>

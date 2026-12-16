@@ -18,6 +18,8 @@ import {
   CAPTION_STYLES,
   getCaptions,
   setCaptionLook,
+  removePauses,
+  TEXT_STYLES,
 } from "./project.mjs";
 
 async function readJson(req) {
@@ -68,6 +70,7 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
           projectId,
           ...(await projectSummary(api)),
           presets: Object.entries(CANVAS_PRESETS).map(([key, p]) => ({ key, ...p })),
+          textStyles: Object.entries(TEXT_STYLES).map(([key, s]) => ({ key, label: s.label })),
           engines: Object.entries(ENGINES).map(([key, e]) => ({ key, label: e.label, approxMB: e.approxMB })),
         });
       case "POST /fec-api/canvas": {
@@ -79,11 +82,23 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
         return send(res, 200, await personEdit("导入素材", () => addMedia(api, { path, start: Number(start) || 0 })));
       }
       case "POST /fec-api/text": {
-        const { text, start, duration } = await readJson(req);
+        const { text, start, duration, look } = await readJson(req);
         return send(
           res,
           200,
-          await personEdit("加文字", () => addText(api, { text, start: Number(start) || 0, duration: Number(duration) || 3 })),
+          await personEdit("加文字", () =>
+            addText(api, { text, start: Number(start) || 0, duration: Number(duration) || 3, look: look || "title" }),
+          ),
+        );
+      }
+      case "POST /fec-api/remove-pauses": {
+        const { clipId, minPause } = await readJson(req);
+        return send(
+          res,
+          200,
+          await removePauses(api, { clipId: clipId || undefined, minPause: Number(minPause) || 0.4 }, () => {}, (writes) =>
+            personEdit("去掉停顿", writes),
+          ),
         );
       }
       case "GET /fec-api/caption-look": {

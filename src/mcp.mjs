@@ -22,6 +22,8 @@ import {
   setCanvas,
   setCaptions,
   setCaptionLook,
+  removePauses,
+  TEXT_STYLES,
   CAPTION_POSITIONS,
   CAPTION_SIZES,
   CAPTION_STYLES,
@@ -198,18 +200,21 @@ function buildServer({ api, activity, editorUrl }) {
     {
       title: "Add text",
       description:
-        "Put a line of text on the video. Default look: white, bold, 84px, centred at 42% from the top, in a Chinese font installed on this computer. `style` takes CSS properties (e.g. {\"top\":\"70%\",\"color\":\"#ffde59\",\"font-size\":\"96px\"}).",
+        `Put a line of text on the video, in a Chinese font installed on this computer. look: ${Object.entries(TEXT_STYLES)
+          .map(([k, s]) => `${k} = ${s.label}`)
+          .join("; ")}. \`style\` takes CSS properties on top of the look (e.g. {"top":"70%","color":"#ffde59","font-size":"96px"}).`,
       inputSchema: {
         text: z.string().min(1),
         start: seconds.default(0),
         duration: z.number().positive().default(3),
+        look: z.enum(Object.keys(TEXT_STYLES)).default("title"),
         style: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional(),
       },
       annotations: editing,
     },
-    ({ text, start, duration, style }) =>
+    ({ text, start, duration, look, style }) =>
       edit(`添加文字「${text.slice(0, 20)}」`, async () => {
-        const added = await addText(api, { text, start, duration });
+        const added = await addText(api, { text, start, duration, look });
         return style ? updateClip(api, added.id, { style }) : added;
       }),
   );
@@ -305,6 +310,43 @@ function buildServer({ api, activity, editorUrl }) {
         );
         activity.emit({ who: name, label, state: "done" });
         return json({ ...result, ...(await getCaptions(api)) });
+      } catch (err) {
+        activity.emit({ who: name, label, state: "error", message: String(err?.message ?? err) });
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "remove_pauses",
+    {
+      title: "Cut out the pauses",
+      description:
+        "Find where people speak in a clip with sound (on this computer) and cut out the pauses between, closing the gaps — like CapCut's 智能剪口播. Clips after it move up, text over it follows its words, and captions are retimed. Default: the first clip with sound. Run make_captions after it, or before it — both work. Check with get_project.",
+      inputSchema: {
+        clipId: z.string().optional(),
+        minPause: z.number().min(0.15).max(3).default(0.4).describe("Pauses shorter than this (seconds) are kept"),
+      },
+      annotations: editing,
+    },
+    async ({ clipId: id, minPause }, extra) => {
+      const name = who();
+      const label = "去掉停顿";
+      let step = 0;
+      const progress = (message) => {
+        activity.emit({ who: name, label, state: "start", message });
+        const token = extra?._meta?.progressToken;
+        if (token !== undefined) {
+          extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++step, message } }).catch(() => {});
+        }
+      };
+      activity.emit({ who: name, label, state: "start" });
+      try {
+        const result = await removePauses(api, { clipId: id, minPause }, progress, (writes) =>
+          api.asHistoryEntry({ kind: "agent", name }, label, writes),
+        );
+        activity.emit({ who: name, label, state: "done" });
+        return json(result);
       } catch (err) {
         activity.emit({ who: name, label, state: "error", message: String(err?.message ?? err) });
         return fail(err);

@@ -13,7 +13,9 @@ import {
   emptyStarterProject,
   getCaptions,
   getProject,
+  keepIntervals,
   phrasesFromTranscript,
+  removePauses,
   removeClip,
   setCanvas,
   setCaptions,
@@ -46,6 +48,18 @@ describe("phrasesFromTranscript", () => {
   test("drops music and empty segments", () => {
     assert.deepEqual(phrasesFromTranscript([{ text: "♪", start: 0, end: 1 }, { text: " ", start: 1, end: 2 }]), []);
   });
+});
+
+test("keepIntervals keeps speech, pads it and bridges short pauses", () => {
+  const speech = [{ start: 1, end: 2 }, { start: 2.2, end: 3 }, { start: 5, end: 6 }];
+  assert.deepEqual(keepIntervals(speech, 0, 10, { minPause: 0.4, pad: 0.1 }), [
+    { start: 0.9, end: 3.1 },
+    { start: 4.9, end: 6.1 },
+  ]);
+  assert.deepEqual(keepIntervals(speech, 1.5, 5.5, { pad: 0 }), [
+    { start: 1.5, end: 3 },
+    { start: 5, end: 5.5 },
+  ]);
 });
 
 test("emptyStarterProject removes only the template's placeholder title", () => {
@@ -85,6 +99,17 @@ describe("project edits", () => {
     project = await getProject(api);
     assert.equal(project.clips.length, 1);
     assert.equal(project.duration, 3, "the video shrinks when its last clip goes");
+  });
+
+  test("text looks set their CSS and keep the Chinese font", async () => {
+    const t = await addText(api, { text: "角标", start: 0, duration: 1, look: "label" });
+    const clip = (await getProject(api)).clips.find((c) => c.id === t.id);
+    assert.match(clip.style, /border-radius: 999px/);
+    assert.match(clip.style, /left: 6%/);
+    assert.doesNotMatch(clip.style, /left: 0;/, "the look replaces the base position");
+    assert.match(clip.style, /font-family/);
+    await assert.rejects(addText(api, { text: "x", look: "neon" }), /文字样式只能是/);
+    await removeClip(api, t.id);
   });
 
   test("refuses bad edits with a clear message", async () => {
@@ -163,6 +188,40 @@ describe("project edits", () => {
     assert.match(file.content, /data-width="1920"/, "captions are redrawn for the new canvas");
     await setCanvas(api, "vertical");
     await assert.rejects(setCaptionLook(api, { preset: "rainbow" }), /preset 只能是/);
+  });
+
+  test("cutting pauses closes the gaps and moves text and captions with the words", async () => {
+    const mediaDir = await mkdtemp(join(tmpdir(), "fec-media-"));
+    const rel = await bringIntoProject(api, await makeTestVideo(mediaDir, 6));
+    await rm(mediaDir, { recursive: true, force: true });
+    const start = (await getProject(api)).duration;
+    const clip = await addMedia(api, { path: rel, start });
+    const title = await addText(api, { text: "第二句", start: start + 4, duration: 1 });
+    const tail = await addText(api, { text: "片尾", start: start + 6, duration: 1 });
+    await setCaptions(api, [
+      { text: "第一句", start: start + 0.5, end: start + 1.5 },
+      { text: "第二句", start: start + 4, end: start + 5 },
+    ]);
+    // Speech at 0.5–1.5 s and 4–5 s of the file: 3.5 s of pause and silence to cut.
+    const speech = [{ start: 0.5, end: 1.5 }, { start: 4, end: 5 }];
+    const r = await removePauses(api, { clipId: clip.id, pad: 0, detect: async () => speech });
+    assert.equal(r.pieces, 2);
+    assert.equal(r.removedSeconds, 4);
+    const p = await getProject(api);
+    const pieces = p.clips.filter((c) => r.clips.includes(c.id));
+    assert.deepEqual(pieces.map((c) => [c.start, c.duration, c.mediaStart]), [
+      [start, 1, 0.5],
+      [start + 1, 1, 4],
+    ]);
+    assert.equal(p.clips.find((c) => c.id === title.id).start, start + 1, "text follows its words");
+    assert.equal(p.clips.find((c) => c.id === tail.id).start, start + 2, "later clips move up");
+    const caps = (await getCaptions(api)).phrases;
+    assert.deepEqual(caps.map((c) => [c.text, c.start, c.end]), [
+      ["第一句", start, start + 1],
+      ["第二句", start + 1, start + 2],
+    ]);
+    const again = await removePauses(api, { clipId: r.clips[0], pad: 0, detect: async () => [{ start: 0.5, end: 1.5 }] });
+    assert.equal(again.removedSeconds, 0, "nothing left to cut");
   });
 
   test("edits made together become one history entry with the right author", async () => {

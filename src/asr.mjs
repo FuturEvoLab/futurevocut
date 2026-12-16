@@ -74,6 +74,18 @@ async function download(repo, file, onBytes) {
   throw new Error(`下载模型 ${file} 失败（${lastError?.message ?? lastError}）。请检查网络后重试`);
 }
 
+/**
+ * Where people speak in a media file: [{ start, end }] in seconds of the file's clock.
+ * Needs only the small voice-activity model (2 MB).
+ */
+export async function detectSpeech(mediaPath, onProgress = () => {}) {
+  const vadMissing = !existsSync(localPath(VAD.repo, VAD.file));
+  if (vadMissing) onProgress("下载语音检测模型（约 2 MB）…");
+  const vad = await download(VAD.repo, VAD.file);
+  onProgress("正在找出说话的部分…");
+  return runWorker({ mediaPath, engine: "vad", language: "zh", models: { vad } }, onProgress);
+}
+
 /** Make sure the VAD and the engine's model are on disk. */
 export async function ensureModel(engineKey, onProgress = () => {}) {
   const engine = ENGINES[engineKey];
@@ -107,6 +119,10 @@ export async function ensureModel(engineKey, onProgress = () => {}) {
 export async function transcribe(mediaPath, { engine = "whisper", language = "zh" } = {}, onProgress = () => {}) {
   const models = await ensureModel(engine, onProgress);
   onProgress("正在识别语音…");
+  return runWorker({ mediaPath, engine, language, models }, onProgress);
+}
+
+function runWorker(job, onProgress) {
   const worker = join(dirname(fileURLToPath(import.meta.url)), "asr-worker.cjs");
   return new Promise((ok, fail) => {
     const child = spawn(process.execPath, [worker], { stdio: ["pipe", "pipe", "pipe"] });
@@ -130,6 +146,6 @@ export async function transcribe(mediaPath, { engine = "whisper", language = "zh
     child.on("exit", (code) => {
       if (code !== 0) fail(new Error(`语音识别进程出错：${err.trim().split("\n").slice(-2).join(" ")}`));
     });
-    child.stdin.end(JSON.stringify({ mediaPath, engine, language, models }));
+    child.stdin.end(JSON.stringify(job));
   });
 }

@@ -65,6 +65,13 @@ async function main() {
   vad.flush();
   take();
 
+  // Speech detection only (for cutting out pauses): where the speech is, no words.
+  if (engine === "vad") {
+    const segments = stretches.map((s) => ({ start: s.start, end: s.start + s.samples.length / SR }));
+    send({ type: "done", segments, length: samples.length / SR });
+    return;
+  }
+
   const modelConfig =
     engine === "whisper"
       ? { whisper: { encoder: models.encoder, decoder: models.decoder, language, task: "transcribe" } }
