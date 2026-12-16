@@ -21,6 +21,10 @@ import {
   removeClip,
   setCanvas,
   setCaptions,
+  setCaptionLook,
+  CAPTION_POSITIONS,
+  CAPTION_SIZES,
+  CAPTION_STYLES,
   splitClip,
   updateClip,
 } from "./project.mjs";
@@ -312,7 +316,7 @@ function buildServer({ api, activity, editorUrl }) {
     "get_captions",
     {
       title: "Read the captions",
-      description: "The caption lines on the timeline: [{index, text, start, end}].",
+      description: "The caption lines on the timeline: [{index, text, start, end}], and their look (preset, position, size).",
       inputSchema: {},
       annotations: readOnly,
     },
@@ -331,6 +335,23 @@ function buildServer({ api, activity, editorUrl }) {
       annotations: editing,
     },
     ({ phrases }) => edit("修改字幕", () => setCaptions(api, phrases)),
+  );
+
+  server.registerTool(
+    "set_caption_style",
+    {
+      title: "Change how captions look",
+      description: `Restyle all captions. preset: ${Object.entries(CAPTION_STYLES)
+        .map(([k, s]) => `${k} = ${s.label}`)
+        .join("; ")}. position: ${Object.keys(CAPTION_POSITIONS).join(" / ")}. size: ${Object.keys(CAPTION_SIZES).join(" / ")}. Give only what should change. Check the result with view_frame.`,
+      inputSchema: {
+        preset: z.enum(Object.keys(CAPTION_STYLES)).optional(),
+        position: z.enum(Object.keys(CAPTION_POSITIONS)).optional(),
+        size: z.enum(Object.keys(CAPTION_SIZES)).optional(),
+      },
+      annotations: editing,
+    },
+    (change) => edit("修改字幕样式", () => setCaptionLook(api, change)),
   );
 
   server.registerTool(

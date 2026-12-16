@@ -13,10 +13,14 @@ type ProjectInfo = {
   width: number;
   height: number;
   duration: number;
+  clipCount: number;
   presets: Preset[];
   engines: Engine[];
 };
 type SoundClip = { id: string; src: string; kind: string };
+type Choice = { key: string; label: string };
+type Look = { preset: string; position: string; size: string };
+type CaptionLook = { count: number; look: Look | null; styles: Choice[]; positions: Choice[]; sizes: Choice[] };
 type Job = { id: string; status: "running" | "done" | "failed"; message: string; error: string | null };
 type Tone = "idle" | "busy" | "ok" | "error" | "agent";
 type Activity = { who?: string; label?: string; state: string; message?: string };
@@ -63,6 +67,8 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [clips, setClips] = useState<SoundClip[]>([]);
   const [clipId, setClipId] = useState("");
   const [engine, setEngine] = useState(() => localStorage.getItem(ENGINE_KEY) ?? "whisper");
+  const [captionLook, setCaptionLook] = useState<CaptionLook | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const deckRef = useRef<HTMLElement>(null);
 
@@ -181,8 +187,12 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
     if (open === "captions") return setOpen(null);
     setOpen("captions");
     try {
-      const { clips: list } = await fecApi<{ clips: SoundClip[] }>("sound-clips");
+      const [{ clips: list }, look] = await Promise.all([
+        fecApi<{ clips: SoundClip[] }>("sound-clips"),
+        fecApi<CaptionLook>("caption-look"),
+      ]);
       setClips(list);
+      setCaptionLook(look);
       setClipId((cur) => (list.some((c) => c.id === cur) ? cur : ""));
     } catch (e) {
       say(String((e as Error).message), "error");
@@ -202,6 +212,21 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
       if (job.status === "failed") throw new Error(job.error ?? "未知错误");
       return `${job.message}，在时间轴的字幕轨上`;
     });
+  }
+
+  async function changeLook(change: Partial<Look>) {
+    if (busy || !captionLook?.look) return;
+    setCaptionLook({ ...captionLook, look: { ...captionLook.look, ...change } });
+    setBusy(true);
+    say("修改字幕样式…");
+    try {
+      const r = await fecApi<{ label: string }>("caption-look", change);
+      say(`字幕样式：${r.label}`, "ok");
+    } catch (e) {
+      say(`修改字幕样式失败：${(e as Error).message}`, "error");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function setCanvas(preset: string) {
@@ -325,8 +350,46 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                     在你的电脑上识别，素材不会上传。第一次使用会下载语音模型。
                   </p>
                   <button className="fec-btn fec-btn-primary fec-btn-block" onClick={makeCaptions}>
-                    开始识别
+                    {captionLook?.count ? "重新识别" : "开始识别"}
                   </button>
+                </>
+              )}
+              {captionLook?.look && captionLook.count > 0 && (
+                <>
+                  <div className="fec-pop-title fec-pop-sub">字幕样式 · {captionLook.count} 条</div>
+                  <div className="fec-looks">
+                    {captionLook.styles.map((s) => (
+                      <button
+                        key={s.key}
+                        className={`fec-look fec-look-${s.key}${captionLook.look!.preset === s.key ? " is-on" : ""}`}
+                        onClick={() => changeLook({ preset: s.key })}
+                        title={s.label}
+                      >
+                        <span className="fec-look-sample">
+                          <span>字幕</span>
+                        </span>
+                        <span className="fec-look-name">{s.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fec-look-row">
+                    <span>位置</span>
+                    <div className="fec-seg">
+                      {captionLook.positions.map((p) => (
+                        <button key={p.key} className={captionLook.look!.position === p.key ? "is-on" : ""} onClick={() => changeLook({ position: p.key })}>
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <span>大小</span>
+                    <div className="fec-seg">
+                      {captionLook.sizes.map((p) => (
+                        <button key={p.key} className={captionLook.look!.size === p.key ? "is-on" : ""} onClick={() => changeLook({ size: p.key })}>
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </>
               )}
             </div>
@@ -371,6 +434,33 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
         {zh ? "导出视频" : "Export"}
       </button>
 
+      {info && info.clipCount === 0 && !busy && (
+        <div
+          className={`fec-empty${dragging ? " is-drag" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            importFiles(e.dataTransfer.files);
+          }}
+        >
+          <LogoMark size={36} />
+          <h2>{zh ? "开始剪辑" : "Start editing"}</h2>
+          <p>{zh ? "把视频、图片或音乐拖到这里，或者" : "Drop video, images or music here, or"}</p>
+          <button className="fec-btn fec-btn-primary" onClick={() => fileInput.current?.click()}>
+            <IconImport />
+            {zh ? "导入素材" : "Import media"}
+          </button>
+          <p className="fec-empty-ai">
+            {zh ? "也可以让 AI 助手帮你剪：" : "Or let your AI agent edit:"}
+            <code>claude mcp add --transport http futurevocut {location.origin}/mcp</code>
+          </p>
+        </div>
+      )}
     </header>
   );
 }

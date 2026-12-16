@@ -13,6 +13,11 @@ import {
   makeChineseCaptions,
   projectSummary,
   setCanvas,
+  CAPTION_POSITIONS,
+  CAPTION_SIZES,
+  CAPTION_STYLES,
+  getCaptions,
+  setCaptionLook,
 } from "./project.mjs";
 
 async function readJson(req) {
@@ -80,6 +85,20 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
           200,
           await personEdit("加文字", () => addText(api, { text, start: Number(start) || 0, duration: Number(duration) || 3 })),
         );
+      }
+      case "GET /fec-api/caption-look": {
+        const { phrases, look } = await getCaptions(api);
+        return send(res, 200, {
+          count: phrases.length,
+          look: look ?? null,
+          styles: Object.entries(CAPTION_STYLES).map(([key, s]) => ({ key, label: s.label })),
+          positions: Object.entries(CAPTION_POSITIONS).map(([key, label]) => ({ key, label })),
+          sizes: Object.entries(CAPTION_SIZES).map(([key, label]) => ({ key, label })),
+        });
+      }
+      case "POST /fec-api/caption-look": {
+        const change = await readJson(req);
+        return send(res, 200, await personEdit("修改字幕样式", () => setCaptionLook(api, change)));
       }
       case "GET /fec-api/sound-clips":
         return send(res, 200, { clips: await listSoundClips(api) });

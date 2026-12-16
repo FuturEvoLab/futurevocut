@@ -254,7 +254,11 @@ function canvasSize(root) {
 export async function projectSummary(api) {
   const { content } = await api.readText("index.html");
   const root = rootOf(parseSourceDocument(content).document);
-  return { ...canvasSize(root), duration: num(root.getAttribute("data-duration")) };
+  return {
+    ...canvasSize(root),
+    duration: num(root.getAttribute("data-duration")),
+    clipCount: timedClips(root).filter((el) => el.getAttribute("id")).length,
+  };
 }
 
 // ── Media facts ──────────────────────────────────────────────────────────────
@@ -280,7 +284,7 @@ const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i;
 export async function setCanvas(api, presetKey) {
   const preset = CANVAS_PRESETS[presetKey];
   if (!preset) throw new Error(`没有这个画布预设：${presetKey}`);
-  return api.editIndex((doc) => {
+  const result = await api.editIndex((doc) => {
     const root = rootOf(doc);
     const before = canvasSize(root);
     const { width, height } = preset;
@@ -305,8 +309,17 @@ export async function setCanvas(api, presetKey) {
           .replace(new RegExp(`height:\\s*${before.height}px`), `height: ${height}px`),
       );
     }
+    const captions = doc.getElementById("captions");
+    if (captions) {
+      captions.setAttribute("data-width", String(width));
+      captions.setAttribute("data-height", String(height));
+    }
     return { width, height, label: preset.label };
   });
+  // Captions are laid out for the canvas: draw them again at the new size.
+  const hasCaptions = await api.readText(CAPTIONS_FILE).then((f) => Boolean(f.content), () => false);
+  if (hasCaptions) await setCaptionLook(api, {});
+  return result;
 }
 
 /** Put a file already in the project (e.g. assets/clip.mp4) on the timeline at `start`. */
@@ -633,23 +646,71 @@ export function phrasesFromTranscript(words) {
   return phrases;
 }
 
-export function captionsHtml({ phrases, width, height, duration }) {
+// ── Caption looks ────────────────────────────────────────────────────────────
+/** Caption looks, like CapCut's text presets. All use the Chinese font on this computer. */
+export const CAPTION_STYLES = {
+  classic: { label: "经典白字黑边", color: "#ffffff", stroke: "#000000", strokeRatio: 0.15 },
+  yellow: { label: "综艺黄字", color: "#ffe14d", stroke: "#1a1200", strokeRatio: 0.17 },
+  box: { label: "黑底白字条", color: "#ffffff", box: "rgba(0, 0, 0, 0.62)" },
+  pop: { label: "跳动花字", color: "#ffffff", stroke: "#ff3d7f", strokeRatio: 0.16, glow: "#ff3d7f", pop: true },
+  soft: { label: "清新小字", color: "#ffffff", shadow: true, weight: 600, sizeScale: 0.82 },
+};
+export const CAPTION_POSITIONS = { bottom: "底部", middle: "中间", top: "顶部" };
+export const CAPTION_SIZES = { small: "小", medium: "中", large: "大" };
+const DEFAULT_CAPTION_LOOK = { preset: "classic", position: "bottom", size: "medium" };
+
+function captionLook(look = {}) {
+  return {
+    preset: CAPTION_STYLES[look.preset] ? look.preset : DEFAULT_CAPTION_LOOK.preset,
+    position: CAPTION_POSITIONS[look.position] ? look.position : DEFAULT_CAPTION_LOOK.position,
+    size: CAPTION_SIZES[look.size] ? look.size : DEFAULT_CAPTION_LOOK.size,
+  };
+}
+
+function captionCss(look, width, height) {
+  const style = CAPTION_STYLES[look.preset];
   const portrait = height > width;
-  const bottom = portrait ? Math.round(height * 0.22) : Math.round(height * 0.09);
-  const size = portrait ? 66 : 54;
+  const base = (portrait ? 66 : 54) * { small: 0.8, medium: 1, large: 1.25 }[look.size] * (style.sizeScale ?? 1);
+  const size = Math.round(base);
+  const place = {
+    bottom: `bottom: ${Math.round(height * (portrait ? 0.22 : 0.09))}px;`,
+    middle: `top: 50%; transform: translateY(-50%);`,
+    top: `top: ${Math.round(height * (portrait ? 0.14 : 0.08))}px;`,
+  }[look.position];
+  const text = [
+    `color: ${style.color};`,
+    `font-weight: ${style.weight ?? 800};`,
+    `font-size: ${size}px;`,
+    style.stroke ? `-webkit-text-stroke: ${Math.max(4, Math.round(size * style.strokeRatio))}px ${style.stroke}; paint-order: stroke fill;` : "",
+    style.glow
+      ? `text-shadow: 0 0 18px ${style.glow}aa, 0 4px 10px rgba(0, 0, 0, 0.5);`
+      : style.shadow
+        ? "text-shadow: 0 2px 12px rgba(0, 0, 0, 0.75), 0 1px 2px rgba(0, 0, 0, 0.6);"
+        : "text-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);",
+  ].join(" ");
+  const inner = style.box
+    ? `.fec-cap span { display: inline-block; padding: ${Math.round(size * 0.18)}px ${Math.round(size * 0.4)}px; border-radius: ${Math.round(size * 0.18)}px; background: ${style.box}; }`
+    : "";
+  return { place, text, inner };
+}
+
+export function captionsHtml({ phrases, width, height, duration, look }) {
+  const l = captionLook(look);
+  const css = captionCss(l, width, height);
   const data = JSON.stringify(phrases);
+  const pop = Boolean(CAPTION_STYLES[l.preset].pop);
   return `<template>
   <style>
     ${FONT_FACE_CSS.trim()}
     #captions-root { position: absolute; inset: 0; pointer-events: none; }
     .fec-cap {
-      position: absolute; left: 0; right: 0; bottom: ${bottom}px;
+      position: absolute; left: 0; right: 0; ${css.place}
       padding: 0 8%; text-align: center; opacity: 0; visibility: hidden;
-      font-family: "${FONT_FAMILY}", sans-serif; font-weight: 800; font-size: ${size}px;
-      line-height: 1.25; color: #ffffff;
-      -webkit-text-stroke: 10px #000000; paint-order: stroke fill;
-      text-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+      font-family: "${FONT_FAMILY}", sans-serif; line-height: 1.25;
+      ${css.text}
     }
+    .fec-cap span { display: inline-block; }
+    ${css.inner}
   </style>
   <div id="captions-root" data-composition-id="captions" data-start="0" data-duration="${duration}"
        data-width="${width}" data-height="${height}"></div>
@@ -657,17 +718,22 @@ export function captionsHtml({ phrases, width, height, duration }) {
     (function () {
       // FuturEvoCut Chinese captions: one phrase on screen at a time.
       var PHRASES = ${data};
+      var LOOK = ${JSON.stringify(l)};
       var root = document.getElementById("captions-root");
       var tl = gsap.timeline({ paused: true });
       PHRASES.forEach(function (p, i) {
         var el = document.createElement("div");
         el.className = "fec-cap";
         el.id = "fec-cap-" + i;
-        el.textContent = p.text;
+        var span = document.createElement("span");
+        span.textContent = p.text;
+        el.appendChild(span);
         root.appendChild(el);
         var next = PHRASES[i + 1];
         var end = next ? Math.min(next.start, p.end + 0.25) : p.end + 0.25;
-        tl.set(el, { opacity: 1, visibility: "visible" }, p.start);
+        tl.set(el, { opacity: 1, visibility: "visible" }, p.start);${
+          pop ? `\n        tl.fromTo(span, { scale: 0.72 }, { scale: 1, duration: 0.16, ease: "back.out(2.6)" }, p.start);` : ""
+        }
         tl.set(el, { opacity: 0, visibility: "hidden" }, Math.max(p.start + 0.05, end));
       });
       tl.to({}, { duration: ${duration} }, 0);
@@ -677,6 +743,16 @@ export function captionsHtml({ phrases, width, height, duration }) {
   </script>
 </template>
 `;
+}
+
+/** The look stored in a captions file, so regenerating or editing captions keeps it. */
+function lookOf(content) {
+  const m = /var LOOK = (\{[^\n]*\});\n/.exec(content ?? "");
+  try {
+    return m ? captionLook(JSON.parse(m[1])) : captionLook();
+  } catch {
+    return captionLook();
+  }
 }
 
 /**
@@ -735,7 +811,7 @@ async function writeCaptions(api, { phrases, width, height, duration, clipIds })
   } catch {}
   await api.writeText(
     "compositions/captions.html",
-    captionsHtml({ phrases, width, height, duration }),
+    captionsHtml({ phrases, width, height, duration, look: lookOf(existing?.content) }),
     existing?.content ? existing.version : undefined,
   );
 
@@ -776,7 +852,7 @@ export async function getCaptions(api) {
   const m = /var PHRASES = (\[[\s\S]*?\]);\n/.exec(file.content ?? "");
   if (!m) return { phrases: [] };
   const phrases = JSON.parse(m[1]).map((p, index) => ({ index, ...p }));
-  return { phrases };
+  return { phrases, look: lookOf(file.content) };
 }
 
 /**
@@ -799,10 +875,36 @@ export async function setCaptions(api, phrases) {
   const { width, height } = canvasSize(root);
   const last = clean.length ? Math.max(...clean.map((p) => p.end)) + 0.25 : 0.5;
   const duration = round2(Math.min(last, num(root.getAttribute("data-duration"), last)) || last);
-  await api.writeText(CAPTIONS_FILE, captionsHtml({ phrases: clean, width, height, duration }), existing.version);
+  await api.writeText(
+    CAPTIONS_FILE,
+    captionsHtml({ phrases: clean, width, height, duration, look: lookOf(existing.content) }),
+    existing.version,
+  );
   await api.editIndex((doc) => {
     const host = doc.getElementById("captions");
     if (host) host.setAttribute("data-duration", String(duration));
   });
   return { count: clean.length };
+}
+
+/** Change how the captions look: preset, position and size (each optional). */
+export async function setCaptionLook(api, change = {}) {
+  for (const [key, table] of [["preset", CAPTION_STYLES], ["position", CAPTION_POSITIONS], ["size", CAPTION_SIZES]]) {
+    if (change[key] !== undefined && !table[change[key]]) throw new Error(`${key} 只能是：${Object.keys(table).join(" / ")}`);
+  }
+  const existing = await api.readText(CAPTIONS_FILE).catch(() => null);
+  if (!existing?.content) throw new Error("还没有字幕，先生成字幕");
+  const look = captionLook({ ...lookOf(existing.content), ...change });
+  const { phrases } = await getCaptions(api);
+  const { content } = await api.readText("index.html");
+  const root = rootOf(parseSourceDocument(content).document);
+  const host = parseSourceDocument(content).document.getElementById("captions");
+  const { width, height } = canvasSize(root);
+  const duration = num(host?.getAttribute("data-duration"), num(root.getAttribute("data-duration"), 1));
+  await api.writeText(
+    CAPTIONS_FILE,
+    captionsHtml({ phrases: phrases.map(({ text, start, end }) => ({ text, start, end })), width, height, duration, look }),
+    existing.version,
+  );
+  return { look, label: `${CAPTION_STYLES[look.preset].label} · ${CAPTION_POSITIONS[look.position]} · ${CAPTION_SIZES[look.size]}` };
 }

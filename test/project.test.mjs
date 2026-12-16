@@ -17,6 +17,7 @@ import {
   removeClip,
   setCanvas,
   setCaptions,
+  setCaptionLook,
   splitClip,
   updateClip,
 } from "../src/project.mjs";
@@ -145,6 +146,23 @@ describe("project edits", () => {
       "sorted by time",
     );
     await assert.rejects(setCaptions(api, [{ text: "坏", start: 2, end: 1 }]), /时间不对/);
+  });
+
+  test("caption looks are kept when lines change and follow the canvas", async () => {
+    const r = await setCaptionLook(api, { preset: "yellow", position: "top" });
+    assert.deepEqual(r.look, { preset: "yellow", position: "top", size: "medium" });
+    let file = await api.readText("compositions/captions.html");
+    assert.match(file.content, /color: #ffe14d/);
+    await setCaptions(api, [{ text: "还是黄字", start: 0, end: 1 }]);
+    assert.equal((await getCaptions(api)).look.preset, "yellow", "editing lines keeps the look");
+    await setCaptionLook(api, { preset: "pop" });
+    file = await api.readText("compositions/captions.html");
+    assert.match(file.content, /back\.out/, "pop captions bounce in");
+    await setCanvas(api, "horizontal");
+    file = await api.readText("compositions/captions.html");
+    assert.match(file.content, /data-width="1920"/, "captions are redrawn for the new canvas");
+    await setCanvas(api, "vertical");
+    await assert.rejects(setCaptionLook(api, { preset: "rainbow" }), /preset 只能是/);
   });
 
   test("edits made together become one history entry with the right author", async () => {
