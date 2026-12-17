@@ -149,8 +149,8 @@ preview.on("exit", (code) => {
 
 try {
   await waitFor(`http://127.0.0.1:${upstreamPort}/`, preview);
-  const { handleOwnApi, handleMcp } = createOwnServices({ upstreamPort, projectId: basename(dir), projectDir: dir, port });
-  await startFrontServer({ webDir, upstreamPort, port, handleOwnApi, handleMcp });
+  const { handleOwnApi, handleMcp, indexWritten } = createOwnServices({ upstreamPort, projectId: basename(dir), projectDir: dir, port });
+  await startFrontServer({ webDir, upstreamPort, port, handleOwnApi, handleMcp, indexWritten });
 } catch (err) {
   console.error(String(err?.message ?? err));
   stop();

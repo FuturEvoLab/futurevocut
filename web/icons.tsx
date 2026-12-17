@@ -94,3 +94,14 @@ export const IconExport = ({ size }: P) => (
     <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14" />
   </svg>
 );
+
+/** 画面: a frame with crop corners. */
+export function IconPicture({ size }: P) {
+  return (
+    <svg {...base(size)}>
+      <path d="M6 3v13a2 2 0 0 0 2 2h13" />
+      <path d="M3 6h13a2 2 0 0 1 2 2v13" />
+      <path d="m9.5 13.5 2-2.5 2 2 1.5-1.5" />
+    </svg>
+  );
+}

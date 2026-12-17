@@ -35,6 +35,15 @@ import {
   getBackgroundMusic,
   removeBackgroundMusic,
   setBackgroundMusic,
+  setClipTransform,
+  removeKeyframe,
+  getClipMotion,
+  setClipAnimation,
+  CLIP_ANIMATIONS,
+  setBackground,
+  reverseClip,
+  freezeFrame,
+  syncIfNeeded,
 } from "./project.mjs";
 
 async function readJson(req) {
@@ -95,7 +104,51 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
       }
       case "POST /fec-api/media": {
         const { path, start } = await readJson(req);
-        return send(res, 200, await personEdit("导入素材", () => addMedia(api, { path, start: Number(start) || 0 })));
+        const body2 = { path, start: Number(start) || 0 };
+        return send(res, 200, await personEdit("导入素材", () => addMedia(api, body2)));
+      }
+      case "POST /fec-api/pip": {
+        const { path, start } = await readJson(req);
+        return send(res, 200, await personEdit("画中画", () => addMedia(api, { path, start: Number(start) || 0, pip: true })));
+      }
+      case "GET /fec-api/motion": {
+        const at = url.searchParams.get("at");
+        return send(res, 200, {
+          ...(await getClipMotion(api, { id: url.searchParams.get("id"), at: at === null ? undefined : Number(at) })),
+          animations: Object.fromEntries(Object.entries(CLIP_ANIMATIONS).map(([k, v]) => [k, Object.entries(v).map(([key, label]) => ({ key, label }))])),
+        });
+      }
+      case "POST /fec-api/transform": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit(body.keyframe ? "添加关键帧" : "调整画面", () => setClipTransform(api, body)));
+      }
+      case "POST /fec-api/keyframe/remove": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit("删除关键帧", () => removeKeyframe(api, body)));
+      }
+      case "POST /fec-api/clip-animation": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit("片段动画", () => setClipAnimation(api, { ...body, id: body.id || undefined })));
+      }
+      case "POST /fec-api/background": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit("背景", () => setBackground(api, { ...body, id: body.id || undefined })));
+      }
+      case "POST /fec-api/freeze": {
+        const body = await readJson(req);
+        return send(res, 200, await personEdit("定格", () => freezeFrame(api, body)));
+      }
+      case "POST /fec-api/reverse": {
+        const { id } = await readJson(req);
+        const jobId = randomUUID();
+        const job = { id: jobId, state: "running", message: "倒放处理中…" };
+        jobs.set(jobId, job);
+        reverseClip(api, { id }, (m) => (job.message = m))
+          .then(async (r) => {
+            Object.assign(job, { state: "done", message: r.reversed ? "已倒放" : "已恢复正放", result: r });
+          })
+          .catch((err) => Object.assign(job, { state: "error", message: String(err?.message ?? err) }));
+        return send(res, 200, job);
       }
       case "POST /fec-api/text": {
         const { text, start, duration, look } = await readJson(req);
@@ -216,5 +269,13 @@ export function createOwnServices({ upstreamPort, projectId, projectDir, port })
     }
   }
 
-  return { handleOwnApi, handleMcp, api, activity };
+  // The editor's own timeline writes index.html straight through; afterwards, bring
+  // derived clips (blurred backgrounds) back in step with what was moved or trimmed.
+  let syncTimer = null;
+  function indexWritten() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => syncIfNeeded(api).catch(() => {}), 400);
+  }
+
+  return { handleOwnApi, handleMcp, api, activity, indexWritten };
 }

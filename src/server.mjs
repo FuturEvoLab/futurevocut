@@ -124,7 +124,7 @@ function downstreamHeaders(headers, upstream, publicHost) {
   return out;
 }
 
-export function startFrontServer({ webDir, upstreamPort, port, host = "127.0.0.1", handleOwnApi, handleMcp }) {
+export function startFrontServer({ webDir, upstreamPort, port, host = "127.0.0.1", handleOwnApi, handleMcp, indexWritten }) {
   const upstream = { hostname: "127.0.0.1", port: upstreamPort, host: `127.0.0.1:${upstreamPort}` };
 
   const server = createServer((req, res) => {
@@ -168,6 +168,9 @@ export function startFrontServer({ webDir, upstreamPort, port, host = "127.0.0.1
         const outHeaders = downstreamHeaders(up.headers, upstream, req.headers.host);
         const type = String(up.headers["content-type"] ?? "");
         const textual = /text\/html|javascript/.test(type) && !up.headers["content-encoding"];
+        if (req.method === "PUT" && /\/api\/projects\/[^/]+\/files\/index\.html$/.test(url.pathname) && (up.statusCode ?? 500) < 300) {
+          up.on("end", () => indexWritten?.());
+        }
         if (!rewrite || !textual) {
           res.writeHead(up.statusCode ?? 502, outHeaders);
           up.pipe(res);

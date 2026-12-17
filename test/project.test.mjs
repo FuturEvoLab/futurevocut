@@ -33,6 +33,14 @@ import {
   setCaptionLook,
   splitClip,
   updateClip,
+  setClipTransform,
+  removeKeyframe,
+  getClipMotion,
+  setClipAnimation,
+  setBackground,
+  reverseClip,
+  freezeFrame,
+  syncIfNeeded,
 } from "../src/project.mjs";
 import { STARTER_HTML, fakeHyperFrames, makeTestMusic, makeTestVideo } from "./helpers.mjs";
 
@@ -421,5 +429,137 @@ describe("project edits", () => {
     const entry = hf.history.at(-1);
     assert.deepEqual(entry.who, { kind: "agent", name: "Claude Code" });
     assert.equal(entry.label, "加标题");
+  });
+});
+
+describe("picture and motion", () => {
+  let hf;
+  let api;
+  let tmp;
+  let main;
+  before(async () => {
+    hf = await fakeHyperFrames({ html: emptyStarterProject(STARTER_HTML) });
+    api = createProjectApi(hf);
+    tmp = await mkdtemp(join(tmpdir(), "fec-motion-"));
+    const rel = await bringIntoProject(api, await makeTestVideo(tmp, 4));
+    main = await addMedia(api, { path: rel, start: 0 });
+  });
+  after(async () => {
+    await hf.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const style = async (id) => (await getProject(api)).clips.find((c) => c.id === id)?.style ?? "";
+
+  test("placement uses translate / rotate / scale and crop uses object-view-box", async () => {
+    const r = await setClipTransform(api, { id: main.id, x: 100, y: -50, scale: 0.5, rotation: 15, flipH: true, crop: [10, 0, 10, 0] });
+    assert.deepEqual([r.x, r.y, r.scale, r.rotation, r.flipH], [100, -50, 0.5, 15, true]);
+    const st = await style(main.id);
+    assert.match(st, /--fec-x: 100/);
+    assert.match(st, /scale: calc\(var\(--fec-s\) \* -1\) calc\(var\(--fec-s\) \* 1\)/);
+    assert.match(st, /object-view-box: inset\(10% 0% 10% 0%\)/);
+    assert.doesNotMatch(st, /transform:/, "transform stays free for transitions and animations");
+    assert.match(await hf.readIndex(), /id="fec-motion"/);
+    await setClipTransform(api, { id: main.id, x: 0, y: 0, scale: 1, rotation: 0, flipH: false, crop: [0, 0, 0, 0] });
+    assert.doesNotMatch(await style(main.id), /--fec-x|object-view-box/, "back to plain when everything is default");
+  });
+
+  test("keyframes key values at the playhead, interpolate, and survive a split", async () => {
+    await setClipTransform(api, { id: main.id, keyframe: true, at: 0, scale: 1 });
+    await setClipTransform(api, { id: main.id, at: 2, scale: 2, x: 200 });
+    let m = await getClipMotion(api, { id: main.id, at: 1 });
+    assert.equal(m.keyframes.length, 2);
+    assert.equal(m.now.scale, 1.5);
+    assert.equal(m.now.x, 100);
+    await splitClip(api, main.id, 1);
+    const second = (await getProject(api)).clips.find((c) => c.kind === "video" && c.start === 1);
+    m = await getClipMotion(api, { id: second.id, at: 1 });
+    assert.equal(m.keyframes[0].t, 0, "the second half starts with a keyframe where the picture was");
+    assert.equal(m.now.scale, 1.5);
+    assert.ok(m.keyframes.every((k) => k.t >= 0), "never a keyframe before the clip starts");
+    await removeKeyframe(api, { id: second.id, all: true });
+    assert.equal((await getClipMotion(api, { id: second.id })).keyframes.length, 0);
+    await removeClip(api, second.id);
+    await updateClip(api, main.id, { duration: 4 });
+    await removeKeyframe(api, { id: main.id, all: true });
+    await setClipTransform(api, { id: main.id, scale: 1, x: 0 });
+  });
+
+  test("clip animations: in and out, or a combo instead", async () => {
+    await setClipAnimation(api, { id: main.id, side: "in", type: "slideleft", duration: 0.6 });
+    await setClipAnimation(api, { id: main.id, side: "out", type: "fade", duration: 9 });
+    let c = (await getProject(api)).clips.find((x) => x.id === main.id);
+    assert.equal(c.animationIn, "slideleft 0.6");
+    assert.equal(c.animationOut, "fade 2", "never longer than half the clip");
+    await setClipAnimation(api, { id: main.id, side: "combo", type: "breathe" });
+    c = (await getProject(api)).clips.find((x) => x.id === main.id);
+    assert.equal(c.animationCombo, "breathe");
+    assert.equal(c.animationIn, undefined);
+    await assert.rejects(setClipAnimation(api, { id: main.id, side: "in", type: "teleport" }), /动画只能是/);
+    await setClipAnimation(api, { id: main.id, side: "combo", type: "none" });
+  });
+
+  test("a blurred background follows its clip through moves, splits and removal", async () => {
+    await setBackground(api, { id: main.id, type: "blur", amount: 30 });
+    let doc = parseSourceDocument(await hf.readIndex()).document;
+    let bg = doc.querySelector('[data-fec-bg-of="' + main.id + '"]');
+    assert.ok(bg, "a background copy is made");
+    assert.match(bg.getAttribute("style"), /blur\(30px\)/);
+    assert.ok(!(await getProject(api)).clips.some((c) => c.kind === "background"), "hidden from the clip list");
+    await updateClip(api, main.id, { start: 1 });
+    doc = parseSourceDocument(await hf.readIndex()).document;
+    assert.equal(doc.querySelector('[data-fec-bg-of="' + main.id + '"]').getAttribute("data-start"), "1");
+    await splitClip(api, main.id, 3);
+    doc = parseSourceDocument(await hf.readIndex()).document;
+    assert.equal(doc.querySelectorAll("[data-fec-bg-of]").length, 2, "each half has one");
+    // An edit made in the editor's own timeline (straight to the file) is caught up later.
+    const { content, version } = await api.readText("index.html");
+    await api.writeText("index.html", content.replace(/(id="video-1"[^>]*data-start=")1"/, '$12"').replace(/(data-start=")1("[^>]*id="video-1")/, "$12$2"), version);
+    await syncIfNeeded(api);
+    doc = parseSourceDocument(await hf.readIndex()).document;
+    const owner = doc.getElementById(main.id);
+    assert.equal(doc.querySelector('[data-fec-bg-of="' + main.id + '"]').getAttribute("data-start"), owner.getAttribute("data-start"));
+    const second = (await getProject(api)).clips.find((c) => c.kind === "video" && c.id !== main.id);
+    await removeClip(api, second.id);
+    await setBackground(api, { type: "none" });
+    doc = parseSourceDocument(await hf.readIndex()).document;
+    assert.equal(doc.querySelectorAll("[data-fec-bg-of]").length, 0);
+    await updateClip(api, main.id, { start: 0, duration: 4 });
+  });
+
+  test("picture in picture sits small, on top, and is not a shot for transitions", async () => {
+    const rel = (await getProject(api)).clips.find((c) => c.id === main.id).src;
+    const pip = await addMedia(api, { path: rel, start: 0.5, pip: true });
+    assert.equal(pip.pip, true);
+    const m = await getClipMotion(api, { id: pip.id });
+    assert.equal(m.scale, 0.42);
+    assert.ok(m.x > 0 && m.y < 0, "top right");
+    const r = await addTransitions(api, { type: "dissolve" });
+    assert.equal(r.cuts, 0, "a picture in picture makes no cut with the main video");
+    await removeClip(api, pip.id);
+  });
+
+  test("freeze frame holds a still, moves what follows, and reverse makes a backwards copy", async () => {
+    const t = await addText(api, { text: "后面的字", start: 3, duration: 1 });
+    const f = await freezeFrame(api, { id: main.id, at: 2, duration: 1.5 });
+    const p = await getProject(api);
+    const still = p.clips.find((c) => c.id === f.id);
+    assert.equal(still.kind, "image");
+    assert.deepEqual([still.start, still.duration], [2, 1.5]);
+    const tail = p.clips.find((c) => c.id === f.after);
+    assert.deepEqual([tail.start, tail.duration, tail.mediaStart], [3.5, 2, 2]);
+    assert.equal(p.clips.find((c) => c.id === t.id).start, 4.5, "text after the freeze moves too");
+    assert.equal(p.duration, 5.5);
+
+    const r = await reverseClip(api, { id: tail.id });
+    assert.equal(r.reversed, true);
+    let c = (await getProject(api)).clips.find((x) => x.id === tail.id);
+    assert.match(c.src, /^assets\/reversed\/.*-rev\.mp4$/);
+    assert.equal(c.mediaStart, 0);
+    assert.equal(c.reversed, true);
+    const back = await reverseClip(api, { id: tail.id });
+    assert.equal(back.reversed, false);
+    c = (await getProject(api)).clips.find((x) => x.id === tail.id);
+    assert.equal(c.mediaStart, 2);
+    await assert.rejects(reverseClip(api, { id: t.id }), /只有视频片段能倒放/);
   });
 });

@@ -6,8 +6,10 @@
 // the MCP server both use these functions.
 
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, resolve, relative, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, resolve, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { parseSourceDocument, serializeSourceDocument } from "@hyperframes/studio-server";
 import { Converter } from "opencc-js/t2cn";
@@ -75,6 +77,7 @@ export function createProjectApi({ upstreamPort, projectId, projectDir }) {
       const { content, version } = await readText("index.html");
       const parsed = parseSourceDocument(content);
       const result = await change(parsed.document);
+      syncDerived(parsed.document);
       try {
         await writeText("index.html", serializeSourceDocument(parsed), version);
         return result;
@@ -323,7 +326,7 @@ export async function setCanvas(api, presetKey) {
 }
 
 /** Put a file already in the project (e.g. assets/clip.mp4) on the timeline at `start`. */
-export async function addMedia(api, { path, start = 0 }) {
+export async function addMedia(api, { path, start = 0, pip = false }) {
   const abs = api.inside(path);
   const rel = relative(api.projectDir, abs).split(sep).join("/");
   const facts = await probeMedia(abs);
@@ -363,7 +366,12 @@ export async function addMedia(api, { path, start = 0 }) {
     el.setAttribute("data-track-index", String(track));
     root.appendChild(el);
     ensureRootCovers(root, start + duration);
-    return { id: el.getAttribute("id"), kind, start, duration, track };
+    if (pip && kind !== "audio") {
+      // Picture in picture: small, top right, above the main track.
+      el.setAttribute("data-fec-pip", "");
+      writeTf(el, { ...TF_DEFAULT, scale: 0.42, x: round2(width * 0.24), y: round2(-height * 0.26) }, []);
+    }
+    return { id: el.getAttribute("id"), kind, start, duration, track, pip: Boolean(pip && kind !== "audio") };
   });
 }
 
@@ -441,6 +449,7 @@ function round2(n) {
 
 function kindOf(el) {
   if (el.hasAttribute("data-fec-fx")) return "effect";
+  if (el.hasAttribute("data-fec-bg-of")) return "background";
   const tag = el.tagName.toLowerCase();
   if (tag === "video" || tag === "audio") return tag;
   if (tag === "img") return "image";
@@ -477,6 +486,13 @@ function describeClip(el) {
   }
   if (el.getAttribute("data-fec-look")) clip.filter = readLook(el);
   if (el.getAttribute("data-fec-anim")) clip.animation = el.getAttribute("data-fec-anim");
+  if (el.getAttribute("data-fec-tf")) clip.transform = readTf(el);
+  if (el.getAttribute("data-fec-kf")) clip.keyframes = readKf(el);
+  for (const [a, k] of [["data-fec-cin", "animationIn"], ["data-fec-cout", "animationOut"], ["data-fec-ccombo", "animationCombo"], ["data-fec-bg", "background"]]) {
+    if (el.getAttribute(a)) clip[k] = el.getAttribute(a);
+  }
+  if (el.hasAttribute("data-fec-rev")) clip.reversed = true;
+  if (el.hasAttribute("data-fec-pip")) clip.pip = true;
   if (el.getAttribute("data-fec-x")) clip.transition = `${el.getAttribute("data-fec-x")} from ${el.getAttribute("data-fec-from")}`;
   for (const side of ["in", "out"]) {
     const t = el.getAttribute(`data-fec-${side}`);
@@ -493,7 +509,7 @@ export async function getProject(api) {
   const { content } = await api.readText("index.html");
   const root = rootOf(parseSourceDocument(content).document);
   const clips = timedClips(root)
-    .filter((el) => el.getAttribute("id"))
+    .filter((el) => el.getAttribute("id") && !el.hasAttribute("data-fec-bg-of"))
     .map(describeClip)
     .sort((a, b) => a.start - b.start || a.track - b.track);
   return { ...canvasSize(root), duration: num(root.getAttribute("data-duration")), clips };
@@ -618,6 +634,9 @@ export async function splitClip(api, id, at) {
     const inAttrs = ["data-fec-in", "data-fade-in", "data-fec-pre", "data-fec-pre-fade", "data-fec-x", "data-fec-from", "data-fec-track"];
     for (const a of outAttrs) el.removeAttribute(a);
     for (const a of inAttrs) second.removeAttribute(a);
+    el.removeAttribute("data-fec-cout");
+    second.removeAttribute("data-fec-cin");
+    if (el.hasAttribute("data-fec-kf")) shiftKeyframes(second, cut - start);
     for (const next of root.querySelectorAll(`[data-fec-from="${el.getAttribute("id")}"]`)) next.setAttribute("data-fec-from", second.getAttribute("id"));
     el.after(second);
     ensureRootCovers(root, 0);
@@ -1391,7 +1410,7 @@ function logical(el) {
 
 function shotsOf(root) {
   return timedClips(root)
-    .filter((el) => ["video", "image"].includes(kindOf(el)) && el.getAttribute("id"))
+    .filter((el) => ["video", "image"].includes(kindOf(el)) && el.getAttribute("id") && !el.hasAttribute("data-fec-pip"))
     .sort((a, b) => logical(a).start - logical(b).start);
 }
 
@@ -2360,4 +2379,572 @@ export async function previewFrames(api, at = 0) {
   const a = await grab(pick, pick === shots.find((el) => logical(el).start <= at && at < logical(el).end) ? at : logical(pick).start + logical(pick).duration * 0.4);
   const b = await grab(other, other === pick ? logical(pick).start + logical(pick).duration * 0.85 : logical(other).start + logical(other).duration * 0.4);
   return { a, b };
+}
+
+// ── Picture: position, scale, rotation, flip, crop, opacity, keyframes ─────────
+// Placement uses CSS's own translate / rotate / scale properties driven by CSS
+// variables, so it never fights the `transform` that transitions, effects and clip
+// animations tween; keyframes tween the variables. Crop is object-view-box, which
+// leaves clip-path to the wipe transitions.
+const TF_DEFAULT = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false, crop: [0, 0, 0, 0], fit: "contain" };
+const KF_KEYS = ["x", "y", "scale", "rotation", "opacity"];
+const PLACED = new Set(["video", "image", "text"]);
+
+function readTf(el) {
+  let tf = {};
+  try {
+    tf = JSON.parse(el.getAttribute("data-fec-tf") || "{}");
+  } catch {}
+  return { ...TF_DEFAULT, ...tf, crop: Array.isArray(tf.crop) && tf.crop.length === 4 ? tf.crop.map(Number) : [0, 0, 0, 0] };
+}
+
+function readKf(el) {
+  try {
+    const kf = JSON.parse(el.getAttribute("data-fec-kf") || "[]");
+    return Array.isArray(kf) ? kf.filter((k) => Number.isFinite(k.t)).sort((a, b) => a.t - b.t) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Values at clip-local time t: straight lines between keyframes, held at the ends. */
+function valueAt(tf, kf, t) {
+  const base = Object.fromEntries(KF_KEYS.map((k) => [k, tf[k]]));
+  if (!kf.length) return base;
+  const pick = (k) => ({ ...base, ...Object.fromEntries(KF_KEYS.filter((n) => k[n] !== undefined).map((n) => [n, k[n]])) });
+  if (t <= kf[0].t) return pick(kf[0]);
+  if (t >= kf[kf.length - 1].t) return pick(kf[kf.length - 1]);
+  const i = kf.findIndex((k) => k.t > t);
+  const a = pick(kf[i - 1]);
+  const b = pick(kf[i]);
+  const u = (t - kf[i - 1].t) / (kf[i].t - kf[i - 1].t);
+  return Object.fromEntries(KF_KEYS.map((n) => [n, round2(a[n] + (b[n] - a[n]) * u)]));
+}
+
+/** Set declarations on an inline style (internal names only, no checks). */
+function setDecls(styleText, decls) {
+  const map = new Map();
+  for (const part of String(styleText ?? "").split(";")) {
+    const i = part.indexOf(":");
+    if (i > 0) map.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
+  }
+  for (const [k, v] of Object.entries(decls)) {
+    if (v === null || v === undefined || v === "") map.delete(k);
+    else map.set(k, String(v));
+  }
+  return [...map].map(([k, v]) => `${k}: ${v}`).join("; ");
+}
+
+function writeTf(el, tf, kf) {
+  const isDefault = (k) => JSON.stringify(tf[k]) === JSON.stringify(TF_DEFAULT[k]);
+  const stored = Object.fromEntries(Object.keys(TF_DEFAULT).filter((k) => !isDefault(k)).map((k) => [k, tf[k]]));
+  if (Object.keys(stored).length) el.setAttribute("data-fec-tf", JSON.stringify(stored));
+  else el.removeAttribute("data-fec-tf");
+  if (kf.length) el.setAttribute("data-fec-kf", JSON.stringify(kf));
+  else el.removeAttribute("data-fec-kf");
+  const start = kf.length ? valueAt(tf, kf, 0) : tf;
+  const moved = kf.length || Object.keys(stored).some((k) => k !== "fit" && k !== "crop");
+  const media = kindOf(el) === "video" || kindOf(el) === "image";
+  const [ct, cr, cb, cl] = tf.crop;
+  el.setAttribute(
+    "style",
+    setDecls(el.getAttribute("style"), {
+      "--fec-x": moved ? round2(start.x) : null,
+      "--fec-y": moved ? round2(start.y) : null,
+      "--fec-s": moved ? round2(start.scale) : null,
+      "--fec-r": moved ? round2(start.rotation) : null,
+      "--fec-o": moved ? round2(start.opacity) : null,
+      translate: moved ? "calc(var(--fec-x) * 1px) calc(var(--fec-y) * 1px)" : null,
+      rotate: moved ? "calc(var(--fec-r) * 1deg)" : null,
+      scale: moved ? `calc(var(--fec-s) * ${tf.flipH ? -1 : 1}) calc(var(--fec-s) * ${tf.flipV ? -1 : 1})` : null,
+      opacity: moved ? "var(--fec-o)" : null,
+      "object-fit": media ? (tf.fit === "cover" ? "cover" : "contain") : undefined,
+      "object-view-box": media && (ct || cr || cb || cl) ? `inset(${ct}% ${cr}% ${cb}% ${cl}%)` : null,
+    }),
+  );
+  ensureMotionScript(el.ownerDocument);
+}
+
+/** Keyframes of a clip that now starts `by` seconds later in its media: the picture at its new start is kept. */
+function shiftKeyframes(el, by) {
+  const tf = readTf(el);
+  const kf = readKf(el);
+  const dur = num(el.getAttribute("data-duration"), 0);
+  const first = { t: 0, ...valueAt(tf, kf, by) };
+  const rest = kf.map((k) => ({ ...k, t: round2(k.t - by) })).filter((k) => k.t > 0.04 && k.t <= dur + 0.001);
+  const next = rest.length ? [first, ...rest] : [];
+  if (!next.length) Object.assign(tf, valueAt(tf, kf, by));
+  writeTf(el, tf, next);
+}
+
+function placedClip(doc, id) {
+  const { root, el } = clipById(doc, id);
+  const kind = kindOf(el);
+  if (!PLACED.has(kind)) throw new Error("只有视频、图片和文字片段能调整画面");
+  return { root, el, kind };
+}
+
+function motionOf(el, at) {
+  const tf = readTf(el);
+  const kf = readKf(el);
+  const local = at === undefined ? 0 : Math.max(0, at - num(el.getAttribute("data-start")));
+  return { ...tf, keyframes: kf, now: valueAt(tf, kf, local) };
+}
+
+/**
+ * Change where a clip sits and how it looks: x / y (pixels from centre), scale
+ * (1 = fit), rotation (degrees), opacity (0–1), flipH, flipV, crop [top, right,
+ * bottom, left] in %, fit ("contain" | "cover"). Once a clip has keyframes, or with
+ * keyframe: true, x / y / scale / rotation / opacity are keyed at timeline time `at`.
+ */
+export async function setClipTransform(api, { id, at, keyframe = false, ...changes } = {}) {
+  return api.editIndex((doc) => {
+    const { el, kind } = placedClip(doc, id);
+    const tf = readTf(el);
+    let kf = readKf(el);
+    for (const k of ["flipH", "flipV"]) if (changes[k] !== undefined) tf[k] = Boolean(changes[k]);
+    if (changes.crop !== undefined) {
+      if (kind === "text") throw new Error("文字不能裁剪");
+      const c = (Array.isArray(changes.crop) ? changes.crop : []).map((v) => Math.min(45, Math.max(0, Number(v) || 0)));
+      if (c.length !== 4) throw new Error("crop 要是 [上, 右, 下, 左] 四个百分比");
+      tf.crop = c.map(round2);
+    }
+    if (changes.fit !== undefined) tf.fit = changes.fit === "cover" ? "cover" : "contain";
+    const values = {};
+    for (const k of KF_KEYS) {
+      if (changes[k] === undefined) continue;
+      let v = Number(changes[k]);
+      if (!Number.isFinite(v)) throw new Error(`${k} 要是数字`);
+      if (k === "scale") v = Math.min(5, Math.max(0.05, v));
+      if (k === "opacity") v = Math.min(1, Math.max(0, v));
+      values[k] = round2(v);
+    }
+    if (Object.keys(values).length || keyframe) {
+      if (kf.length || keyframe) {
+        const start = num(el.getAttribute("data-start"));
+        const dur = num(el.getAttribute("data-duration"), 0);
+        const t = round2(Math.min(dur, Math.max(0, Number(at ?? start) - start)));
+        const merged = { ...valueAt(tf, kf, t), ...values };
+        kf = kf.filter((k) => Math.abs(k.t - t) > 0.04);
+        kf.push({ t, ...merged });
+        kf.sort((a, b) => a.t - b.t);
+      } else Object.assign(tf, values);
+    }
+    writeTf(el, tf, kf);
+    return { id, ...motionOf(el, at) };
+  });
+}
+
+/** Take a keyframe off (the one nearest `at`, within 0.1 s), or all of them with all: true. */
+export async function removeKeyframe(api, { id, at, all = false } = {}) {
+  return api.editIndex((doc) => {
+    const { el } = placedClip(doc, id);
+    const tf = readTf(el);
+    let kf = readKf(el);
+    if (all) {
+      // Keep the picture where the first keyframe had it.
+      if (kf.length) Object.assign(tf, valueAt(tf, kf, 0));
+      kf = [];
+    } else {
+      const t = Number(at) - num(el.getAttribute("data-start"));
+      const near = kf.reduce((best, k) => (Math.abs(k.t - t) < Math.abs((best?.t ?? Infinity) - t) ? k : best), null);
+      if (!near || Math.abs(near.t - t) > 0.1) throw new Error("播放头这里没有关键帧");
+      kf = kf.filter((k) => k !== near);
+      if (kf.length === 1) {
+        Object.assign(tf, valueAt(tf, kf, 0));
+        kf = [];
+      }
+    }
+    writeTf(el, tf, kf);
+    return { id, ...motionOf(el, at) };
+  });
+}
+
+/** Where a clip is placed, its keyframes and its values at timeline time `at`. */
+export async function getClipMotion(api, { id, at } = {}) {
+  const { content } = await api.readText("index.html");
+  const doc = parseSourceDocument(content).document;
+  const { el, kind } = placedClip(doc, id);
+  return {
+    id,
+    kind,
+    start: num(el.getAttribute("data-start")),
+    duration: num(el.getAttribute("data-duration"), 0),
+    ...motionOf(el, at),
+    animation: {
+      in: el.getAttribute("data-fec-cin") || null,
+      out: el.getAttribute("data-fec-cout") || null,
+      combo: el.getAttribute("data-fec-ccombo") || null,
+    },
+    background: el.getAttribute("data-fec-bg") || null,
+    reversed: el.hasAttribute("data-fec-rev"),
+    pip: el.hasAttribute("data-fec-pip"),
+  };
+}
+
+// ── Clip animations (CapCut's 动画: 入场 / 出场 / 组合) ────────────────────────
+export const CLIP_ANIMATIONS = {
+  in: {
+    fade: "渐显", zoomin: "放大", zoomout: "缩小", slideleft: "向左滑入", slideright: "向右滑入",
+    slideup: "向上滑入", slidedown: "向下滑入", spin: "旋转进入", bounce: "弹入", blur: "模糊渐显", swing: "摇摆进入",
+  },
+  out: {
+    fade: "渐隐", zoomin: "放大消失", zoomout: "缩小消失", slideleft: "向左滑出", slideright: "向右滑出",
+    slideup: "向上滑出", slidedown: "向下滑出", spin: "旋转消失", blur: "模糊消失",
+  },
+  combo: { breathe: "呼吸", swing: "摇摆", wobble: "晃动", spinloop: "旋转", float: "漂浮" },
+};
+
+export async function setClipAnimation(api, { id, side = "in", type, duration } = {}) {
+  if (!CLIP_ANIMATIONS[side]) throw new Error("side 只能是 in / out / combo");
+  return api.editIndex((doc) => {
+    const ids = id ? [id] : null;
+    const { root } = rootOfDoc(doc);
+    const els = ids ? [placedClip(doc, id).el] : timedClips(root).filter((el) => PLACED.has(kindOf(el)) && !el.hasAttribute("data-fec-pip"));
+    const attr = { in: "data-fec-cin", out: "data-fec-cout", combo: "data-fec-ccombo" }[side];
+    for (const el of els) {
+      if (!type || type === "none") {
+        el.removeAttribute(attr);
+        continue;
+      }
+      if (!CLIP_ANIMATIONS[side][type]) throw new Error(`${side} 动画只能是：${Object.keys(CLIP_ANIMATIONS[side]).join(" / ")}`);
+      const len = num(el.getAttribute("data-duration"), 0);
+      const d = side === "combo" ? 0 : round2(Math.min(Number(duration) || 0.5, Math.max(0.1, len / 2)));
+      el.setAttribute(attr, side === "combo" ? type : `${type} ${d}`);
+      // Like CapCut: a combo replaces in/out, and in/out replace a combo.
+      if (side === "combo") ["data-fec-cin", "data-fec-cout"].forEach((a) => el.removeAttribute(a));
+      else el.removeAttribute("data-fec-ccombo");
+    }
+    ensureMotionScript(doc);
+    return { clips: els.map((el) => el.getAttribute("id")), side, type: type || "none" };
+  });
+}
+
+function rootOfDoc(doc) {
+  return { root: rootOf(doc) };
+}
+
+const MOTION_SCRIPT = `
+(function () {
+  // FuturEvoCut keyframes and clip animations.
+  var root = document.querySelector("[data-composition-id]");
+  var tl = root && window.__timelines && window.__timelines[root.getAttribute("data-composition-id")];
+  if (!tl || !window.gsap) return;
+  var num = function (el, a) { return parseFloat(el.getAttribute(a)) || 0; };
+  var V = function (k) { return { "--fec-x": k.x, "--fec-y": k.y, "--fec-s": k.scale, "--fec-r": k.rotation, "--fec-o": k.opacity }; };
+  var BASE = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
+  root.querySelectorAll("[data-fec-kf]").forEach(function (el) {
+    var kf, tf = {};
+    try { kf = JSON.parse(el.getAttribute("data-fec-kf")); tf = JSON.parse(el.getAttribute("data-fec-tf") || "{}"); } catch (e) { return; }
+    if (!kf || kf.length < 2) return;
+    var s = Math.max(0, num(el, "data-start"));
+    var full = kf.map(function (k) { var o = {}; for (var n in BASE) o[n] = k[n] !== undefined ? k[n] : (tf[n] !== undefined ? tf[n] : BASE[n]); o.t = k.t; return o; });
+    tl.set(el, V(full[0]), s);
+    for (var i = 1; i < full.length; i++) {
+      var to = V(full[i]); to.duration = Math.max(0.01, full[i].t - full[i - 1].t); to.ease = "none"; to.immediateRender = false;
+      tl.fromTo(el, V(full[i - 1]), to, s + full[i - 1].t);
+    }
+  });
+  var blurOf = function (el, px) { return ((el.getAttribute("data-fec-filter") || "") + " blur(" + px + "px)").trim(); };
+  var IN = {
+    fade: [{ opacity: 0 }], zoomin: [{ scale: 0.3, opacity: 0 }], zoomout: [{ scale: 1.7, opacity: 0 }],
+    slideleft: [{ xPercent: 100 }], slideright: [{ xPercent: -100 }], slideup: [{ yPercent: 100 }], slidedown: [{ yPercent: -100 }],
+    spin: [{ rotation: -200, scale: 0.2, opacity: 0 }], bounce: [{ scale: 0.2, opacity: 0 }, "back.out(2.4)"],
+    swing: [{ rotation: -30, opacity: 0, transformOrigin: "50% 0%" }, "elastic.out(1, 0.45)"], blur: [{ opacity: 0 }, null, 30]
+  };
+  var OUT = {
+    fade: [{ opacity: 0 }], zoomin: [{ scale: 1.7, opacity: 0 }], zoomout: [{ scale: 0.3, opacity: 0 }],
+    slideleft: [{ xPercent: -100 }], slideright: [{ xPercent: 100 }], slideup: [{ yPercent: -100 }], slidedown: [{ yPercent: 100 }],
+    spin: [{ rotation: 200, scale: 0.2, opacity: 0 }], blur: [{ opacity: 0 }, null, 30]
+  };
+  var still = function (v) { var o = {}; for (var k in v) { if (k === "transformOrigin") continue; o[k] = k === "opacity" || k === "scale" ? 1 : 0; } return o; };
+  var parse = function (el, a) { var v = (el.getAttribute(a) || "").split(" "); return { type: v[0], d: parseFloat(v[1]) || 0.5 }; };
+  root.querySelectorAll("[data-fec-cin], [data-fec-cout], [data-fec-ccombo]").forEach(function (el) {
+    var s = Math.max(0, num(el, "data-start")), len = num(el, "data-duration"), e = s + len;
+    if (!(len > 0)) return;
+    var a = parse(el, "data-fec-cin"), A = IN[a.type];
+    if (A) {
+      var from = Object.assign({}, A[0]), to = still(A[0]);
+      if (A[2]) { from.filter = blurOf(el, A[2]); to.filter = blurOf(el, 0); }
+      to.duration = Math.min(a.d, len); to.ease = A[1] || "power3.out"; to.immediateRender = false;
+      if (from.transformOrigin) { tl.set(el, { transformOrigin: from.transformOrigin }, s); delete from.transformOrigin; }
+      tl.fromTo(el, from, to, s);
+    }
+    var b = parse(el, "data-fec-cout"), B = OUT[b.type];
+    if (B) {
+      var d = Math.min(b.d, len), end = Object.assign({}, B[0]), start = still(B[0]);
+      if (B[2]) { start.filter = blurOf(el, 0); end.filter = blurOf(el, B[2]); }
+      end.duration = d; end.ease = "power2.in"; end.immediateRender = false;
+      tl.fromTo(el, start, end, e - d);
+    }
+    var c = el.getAttribute("data-fec-ccombo");
+    var n = function (p) { return Math.max(1, Math.floor(len / p)); };
+    if (c === "breathe") tl.fromTo(el, { scale: 1 }, { scale: 1.07, duration: 1.2, ease: "sine.inOut", yoyo: true, repeat: n(1.2) - 1, immediateRender: false }, s);
+    if (c === "swing") tl.fromTo(el, { rotation: -4 }, { rotation: 4, duration: 0.9, ease: "sine.inOut", yoyo: true, repeat: n(0.9) - 1, immediateRender: false }, s);
+    if (c === "wobble") tl.fromTo(el, { rotation: -2, x: -8 }, { rotation: 2, x: 8, duration: 0.18, ease: "sine.inOut", yoyo: true, repeat: n(0.18) - 1, immediateRender: false }, s);
+    if (c === "spinloop") tl.fromTo(el, { rotation: 0 }, { rotation: 360 * Math.max(1, Math.round(len / 3)), duration: len, ease: "none", immediateRender: false }, s);
+    if (c === "float") tl.fromTo(el, { y: -18 }, { y: 18, duration: 1.6, ease: "sine.inOut", yoyo: true, repeat: n(1.6) - 1, immediateRender: false }, s);
+  });
+})();
+`;
+
+function ensureMotionScript(doc) {
+  const old = doc.getElementById("fec-motion");
+  if (old) {
+    if (old.textContent !== MOTION_SCRIPT) old.textContent = MOTION_SCRIPT;
+    return;
+  }
+  const script = doc.createElement("script");
+  script.setAttribute("id", "fec-motion");
+  script.textContent = MOTION_SCRIPT;
+  doc.body.appendChild(script);
+}
+
+// ── Background fill (CapCut's 画布: 模糊 / 颜色) ────────────────────────────────
+/**
+ * Blur: the clip's own picture, blown up and blurred, fills the canvas behind it.
+ * Kept as a hidden copy clip (data-fec-bg-of) rebuilt from its owner after every
+ * edit, so trimming, moving or splitting the owner carries it along.
+ * Color: one colour behind everything (the canvas).
+ */
+export async function setBackground(api, { id, type = "blur", amount = 40, color = "#000000" } = {}) {
+  if (!["blur", "color", "none"].includes(type)) throw new Error("背景只能是 blur / color / none");
+  return api.editIndex((doc) => {
+    const root = rootOf(doc);
+    if (type === "color") {
+      if (!/^#[0-9a-f]{3,8}$/i.test(String(color))) throw new Error("颜色要像 #1a1a1a");
+      root.setAttribute("style", setDecls(root.getAttribute("style"), { background: color }));
+    }
+    const els = id ? [placedClip(doc, id).el] : timedClips(root).filter((el) => ["video", "image"].includes(kindOf(el)) && !el.hasAttribute("data-fec-pip"));
+    for (const el of els) {
+      if (!["video", "image"].includes(kindOf(el))) throw new Error("只有视频和图片能加模糊背景");
+      if (type === "blur") el.setAttribute("data-fec-bg", `blur:${Math.round(Math.min(120, Math.max(5, Number(amount) || 40)))}`);
+      else el.removeAttribute("data-fec-bg");
+    }
+    return { clips: els.map((el) => el.getAttribute("id")), type };
+  });
+}
+
+const BG_COPY = ["src", "data-start", "data-duration", "data-media-start", "data-playback-rate"];
+
+/** What the background copies should be, as text: to see whether they need rebuilding. */
+function backgroundPlan(root) {
+  return timedClips(root)
+    .filter((el) => el.getAttribute("data-fec-bg") && ["video", "image"].includes(kindOf(el)) && el.getAttribute("id"))
+    .map((el) => [el.getAttribute("id"), el.getAttribute("data-fec-bg"), ...BG_COPY.map((a) => el.getAttribute(a))].join("|"));
+}
+
+function existingBackgrounds(root) {
+  return [...root.querySelectorAll("[data-fec-bg-of]")].map((el) =>
+    [el.getAttribute("data-fec-bg-of"), el.getAttribute("data-fec-bg-amount"), ...BG_COPY.map((a) => el.getAttribute(a))].join("|"),
+  );
+}
+
+export function backgroundsInSync(root) {
+  const want = backgroundPlan(root).map((s) => s.replace(/\|blur:/, "|"));
+  return JSON.stringify(want) === JSON.stringify(existingBackgrounds(root));
+}
+
+function syncBackgrounds(root) {
+  if (backgroundsInSync(root)) return false;
+  const doc = root.ownerDocument;
+  for (const el of [...root.querySelectorAll("[data-fec-bg-of]")]) el.remove();
+  const { width, height } = canvasSize(root);
+  for (const owner of timedClips(root).filter((el) => el.getAttribute("data-fec-bg") && ["video", "image"].includes(kindOf(el)) && el.getAttribute("id"))) {
+    const amount = Number(owner.getAttribute("data-fec-bg").split(":")[1]) || 40;
+    const bg = doc.createElement(owner.tagName.toLowerCase());
+    for (const a of BG_COPY) if (owner.hasAttribute(a)) bg.setAttribute(a, owner.getAttribute(a));
+    bg.setAttribute("id", `bg-${owner.getAttribute("id")}`);
+    bg.setAttribute("class", "clip");
+    bg.setAttribute("data-fec-bg-of", owner.getAttribute("id"));
+    bg.setAttribute("data-fec-bg-amount", String(amount));
+    if (bg.tagName.toLowerCase() === "video") {
+      bg.setAttribute("muted", "");
+      bg.setAttribute("playsinline", "");
+    } else bg.setAttribute("alt", "");
+    bg.setAttribute(
+      "style",
+      `position: absolute; left: 0; top: 0; width: ${width}px; height: ${height}px; object-fit: cover; filter: blur(${amount}px) brightness(0.82) saturate(1.15); scale: 1.15; z-index: 0; pointer-events: none`,
+    );
+    const s = num(owner.getAttribute("data-start"));
+    bg.setAttribute("data-track-index", String(freeTrack(root, s, s + num(owner.getAttribute("data-duration"), 0))));
+    root.insertBefore(bg, owner);
+  }
+  return true;
+}
+
+/** After any edit: keep derived clips in step with their owners. */
+export function syncDerived(doc) {
+  let root;
+  try {
+    root = rootOf(doc);
+  } catch {
+    return false;
+  }
+  if (!root.querySelector("[data-fec-bg], [data-fec-bg-of]")) return false;
+  return syncBackgrounds(root);
+}
+
+/** Rebuild derived clips if an edit made elsewhere (the editor's own timeline) left them stale. */
+export async function syncIfNeeded(api) {
+  const { content } = await api.readText("index.html");
+  const doc = parseSourceDocument(content).document;
+  let root;
+  try {
+    root = rootOf(doc);
+  } catch {
+    return false;
+  }
+  if (!root.querySelector("[data-fec-bg], [data-fec-bg-of]") || backgroundsInSync(root)) return false;
+  await api.editIndex(() => {});
+  return true;
+}
+
+// ── Reverse and freeze frame ──────────────────────────────────────────────────
+async function mediaLength(abs) {
+  const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", abs]);
+  return Number.parseFloat(stdout) || 0;
+}
+
+/**
+ * Play a video clip backwards (or forwards again). The part of the file the clip
+ * uses is reversed into assets/reversed/, in short pieces so long clips don't need
+ * the whole thing in memory.
+ */
+export async function reverseClip(api, { id } = {}, onProgress = () => {}) {
+  const { content } = await api.readText("index.html");
+  const doc = parseSourceDocument(content).document;
+  const { el } = clipById(doc, id);
+  if (kindOf(el) !== "video") throw new Error("只有视频片段能倒放");
+  const back = el.getAttribute("data-fec-rev");
+  if (back) {
+    const orig = JSON.parse(back);
+    return api.editIndex((d) => {
+      const { el: e } = clipById(d, id);
+      e.setAttribute("src", orig.src);
+      e.setAttribute("data-media-start", String(orig.mediaStart));
+      e.removeAttribute("data-fec-rev");
+      return { id, reversed: false };
+    });
+  }
+  const src = el.getAttribute("src");
+  const abs = api.inside(src);
+  const rate = num(el.getAttribute("data-playback-rate"), 1);
+  const ms = num(el.getAttribute("data-media-start"));
+  const len = Math.min(num(el.getAttribute("data-duration"), 0) * rate, Math.max(0, (await mediaLength(abs)) - ms));
+  if (!(len > 0.05)) throw new Error("这个片段太短，不能倒放");
+  const hasAudio = el.getAttribute("data-has-audio") === "true";
+  const name = `${basename(src).replace(/\.[^.]+$/, "")}-${Math.round(ms * 100)}-${Math.round(len * 100)}-rev.mp4`;
+  const rel = `assets/reversed/${name}`;
+  const out = api.inside(rel);
+  if (!existsSync(out)) {
+    await mkdir(dirname(out), { recursive: true });
+    const tmp = await mkdtemp(join(tmpdir(), "fec-rev-"));
+    try {
+      const PIECE = 6;
+      const pieces = [];
+      for (let i = 0, t = 0; t < len - 0.01; i++, t += PIECE) {
+        onProgress(`倒放处理中 ${Math.min(99, Math.round((t / len) * 100))}%`);
+        const file = join(tmp, `p${i}.mp4`);
+        const args = ["-v", "error", "-y", "-ss", String(ms + t), "-t", String(Math.min(PIECE, len - t)), "-i", abs, "-vf", "reverse"];
+        if (hasAudio) args.push("-af", "areverse", "-c:a", "aac", "-b:a", "192k");
+        else args.push("-an");
+        args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", file);
+        await execFileAsync("ffmpeg", args, { maxBuffer: 16 * 1024 * 1024 });
+        pieces.push(file);
+      }
+      const list = join(tmp, "list.txt");
+      await writeFile(list, pieces.reverse().map((p) => `file '${p}'`).join("\n"));
+      await execFileAsync("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", out]);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }
+  return api.editIndex((d) => {
+    const { el: e } = clipById(d, id);
+    e.setAttribute("data-fec-rev", JSON.stringify({ src, mediaStart: ms }));
+    e.setAttribute("src", rel);
+    e.setAttribute("data-media-start", "0");
+    return { id, reversed: true, file: rel };
+  });
+}
+
+/**
+ * Freeze the picture at timeline time `at` for `duration` seconds: the clip is cut
+ * there, a still of that frame goes in between, and everything after moves later.
+ */
+export async function freezeFrame(api, { id, at, duration = 3 } = {}) {
+  const d = round2(Math.min(30, Math.max(0.2, Number(duration) || 3)));
+  const { content } = await api.readText("index.html");
+  const doc0 = parseSourceDocument(content).document;
+  const { el: el0 } = clipById(doc0, id);
+  if (kindOf(el0) !== "video") throw new Error("只有视频片段能定格");
+  const s0 = num(el0.getAttribute("data-start"));
+  const len0 = num(el0.getAttribute("data-duration"), 0);
+  const t = round2(Math.min(s0 + len0 - 0.04, Math.max(s0, Number(at ?? s0))));
+  const rate = num(el0.getAttribute("data-playback-rate"), 1);
+  const mediaT = num(el0.getAttribute("data-media-start")) + (t - s0) * rate;
+  const src = el0.getAttribute("src");
+  const rel = `assets/frames/${basename(src).replace(/\.[^.]+$/, "")}-${Math.round(mediaT * 1000)}.png`;
+  const out = api.inside(rel);
+  if (!existsSync(out)) {
+    await mkdir(dirname(out), { recursive: true });
+    await execFileAsync("ffmpeg", ["-v", "error", "-y", "-ss", String(mediaT), "-i", api.inside(src), "-frames:v", "1", out]);
+  }
+  const result = await api.editIndex((doc) => {
+    const { root, el } = clipById(doc, id);
+    for (const [a, b] of cutsOf(root)) if (a === el || b === el) clearCut(a, b);
+    const start = num(el.getAttribute("data-start"));
+    const len = num(el.getAttribute("data-duration"), 0);
+    // Everything from the freeze on moves later (music and captions stay put).
+    for (const c of timedClips(root)) {
+      if (c === el || c.hasAttribute("data-fec-bgm") || c.getAttribute("id") === "captions" || c.hasAttribute("data-fec-bg-of")) continue;
+      const cs = num(c.getAttribute("data-start"));
+      if (cs >= t - 0.001) c.setAttribute("data-start", String(round2(cs + d)));
+    }
+    let tail = null;
+    if (t - start > 0.04) {
+      tail = el.cloneNode(true);
+      tail.setAttribute("id", uniqueId(doc, "video"));
+      tail.setAttribute("data-start", String(round2(t + d)));
+      tail.setAttribute("data-duration", String(round2(len - (t - start))));
+      tail.setAttribute("data-media-start", String(round2(num(el.getAttribute("data-media-start")) + (t - start) * rate)));
+      for (const a of ["data-fec-cin", "data-fec-in", "data-hf-id"]) tail.removeAttribute(a);
+      if (tail.hasAttribute("data-fec-kf")) shiftKeyframes(tail, t - start);
+      el.setAttribute("data-duration", String(round2(t - start)));
+      for (const a of ["data-fec-cout", "data-fec-out"]) el.removeAttribute(a);
+      el.after(tail);
+    } else {
+      el.setAttribute("data-start", String(round2(start + d)));
+      tail = el;
+    }
+    const still = doc.createElement("img");
+    still.setAttribute("id", uniqueId(doc, "freeze"));
+    still.setAttribute("class", "clip");
+    still.setAttribute("alt", "");
+    still.setAttribute("src", rel);
+    still.setAttribute("data-start", String(t));
+    still.setAttribute("data-duration", String(d));
+    still.setAttribute("data-track-index", el.getAttribute("data-track-index") ?? "0");
+    for (const a of ["style", "data-fec-tf", "data-fec-look", "data-fec-filter", "data-fec-bg", "data-fec-pip"]) {
+      if (el.hasAttribute(a)) still.setAttribute(a, el.getAttribute(a));
+    }
+    if (el.hasAttribute("data-fec-kf")) {
+      // Hold the picture where it was at the freeze.
+      const v = valueAt(readTf(el), readKf(el), t - start);
+      writeTf(still, { ...readTf(el), ...v }, []);
+    }
+    (tail === el ? el : tail).before(still);
+    ensureRootCovers(root, 0);
+    return { id: still.getAttribute("id"), at: t, duration: d, file: rel, after: tail.getAttribute("id") };
+  });
+  // Captions after the freeze move with the picture.
+  const caps = await getCaptions(api).catch(() => null);
+  if (caps?.phrases?.length) {
+    await setCaptions(
+      api,
+      caps.phrases.map((p) => (p.start >= t - 0.001 ? { ...p, start: p.start + d, end: p.end + d } : p.end > t ? { ...p, end: p.end + d } : p)),
+    );
+  }
+  return result;
 }

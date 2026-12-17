@@ -50,7 +50,7 @@ describe("MCP server", () => {
   test("offers the editing tools and tells the agent how to work", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    for (const name of ["get_project", "view_frame", "add_text", "update_clip", "split_clip", "make_captions", "remove_pauses", "set_caption_style", "set_background_music", "add_transitions", "set_transition", "set_filter", "add_effect", "set_text_animation", "undo"]) {
+    for (const name of ["get_project", "view_frame", "add_text", "update_clip", "split_clip", "make_captions", "remove_pauses", "set_caption_style", "set_background_music", "add_transitions", "set_transition", "set_filter", "add_effect", "set_text_animation", "set_clip_transform", "get_clip_motion", "remove_keyframe", "set_clip_animation", "set_background", "reverse_clip", "freeze_frame", "undo"]) {
       assert.ok(names.includes(name), `missing ${name}`);
     }
     assert.match(client.getInstructions(), /get_project first/);

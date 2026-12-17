@@ -34,6 +34,8 @@ The quick bar above the editor is simple mode:
 - **Cut pauses** (CapCut's 智能剪口播): finds the speech on your computer and cuts the pauses between, in one click; text and captions follow their words and later clips close up
 - **Background music**: pick a song and it fills the video (repeating if short), fades in and out, and dips whenever someone speaks
 - **Transitions**: dissolve, push, wipe, zoom, circle, spin, blur, glitch, flash, dip to black. The two shots really overlap (using spare footage, so the shot after the cut keeps its timing and sound, and the sound crossfades); on every cut, mixed, or per cut; hover a swatch to see it play
+- **Picture**: position, scale, rotation, opacity, flip, crop, fit / fill, all keyframeable; **picture in picture**; a **blurred background** for landscape footage in a vertical video; **reverse** and **freeze frame**
+- **Clip animations**: 11 in, 9 out, 5 combo (breathe, swing, wobble, spin, float)
 - **Filters and adjustments**: vivid, film, B&W, retro, warm, cool, Japanese, cyber, teal-orange, faded, with strength; brightness, contrast, saturation, warmth; for every shot or the selected one
 - **Picture effects** (18, in 5 groups): camera (shake, heartbeat, push-in, impact), glitch (tearing with RGB split, chromatic aberration, VHS), light (flash, light leak, dreamy glow, lens flare, vignette), retro (old film, film grain, letterbox), atmosphere (bokeh, snow, sparkles). On their own effects track (move and trim them like clips); they stack
 - **Text animations**: typewriter, pop, rise, bounce, blur in, letter by letter, wave
@@ -95,6 +97,11 @@ Then just ask, e.g. "cut the video at 5 s, put a title over the second half, mak
 | `set_filter` | Filters and brightness / contrast / saturation / warmth |
 | `add_effect` | Picture effects (shake, grain, VHS…) |
 | `set_text_animation` | Text entrance animations |
+| `set_clip_transform` | Position, scale, rotation, opacity, flip, crop; keyframes |
+| `get_clip_motion` / `remove_keyframe` | Read a clip's placement and keyframes; remove keyframes |
+| `set_clip_animation` | Clip in / out / combo animations |
+| `set_background` | Blurred background or canvas colour |
+| `reverse_clip` / `freeze_frame` | Reverse; freeze frame |
 | `remove_pauses` | Cut the pauses between speech |
 | `set_caption_style` | Caption look, position and size |
 | `undo` | Undo the agent's own last edit |

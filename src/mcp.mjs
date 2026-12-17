@@ -45,6 +45,14 @@ import {
   CAPTION_STYLES,
   splitClip,
   updateClip,
+  setClipTransform,
+  removeKeyframe,
+  getClipMotion,
+  setClipAnimation,
+  CLIP_ANIMATIONS,
+  setBackground,
+  reverseClip,
+  freezeFrame,
 } from "./project.mjs";
 
 const INSTRUCTIONS = `FuturEvoCut is a video editor (an open-source CapCut alternative) running on this computer. The person has the project open in the editor and sees every change you make live; they can undo any of your edits from the editor's history.
@@ -196,20 +204,21 @@ function buildServer({ api, activity, editorUrl }) {
       inputSchema: {
         path: z.string().describe("Path to the file"),
         start: seconds.optional().describe("Seconds on the timeline"),
+        pip: z.boolean().default(false).describe("Picture in picture: small, top right, over the main video (CapCut's 画中画). Move it with set_clip_transform."),
       },
       annotations: editing,
     },
-    ({ path, start }) =>
+    ({ path, start, pip }) =>
       edit(`添加素材 ${path.split(/[\\/]/).pop()}`, async () => {
         const rel = await bringIntoProject(api, path);
         let at = start;
         if (at === undefined) {
           const isAudio = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i.test(rel);
           const project = await getProject(api);
-          const visual = project.clips.filter((c) => ["video", "image"].includes(c.kind) && c.end !== null);
-          at = isAudio ? 0 : Math.max(0, ...visual.map((c) => c.end));
+          const visual = project.clips.filter((c) => ["video", "image"].includes(c.kind) && c.end !== null && !c.pip);
+          at = isAudio || pip ? 0 : Math.max(0, ...visual.map((c) => c.end));
         }
-        return addMedia(api, { path: rel, start: at });
+        return addMedia(api, { path: rel, start: at, pip });
       }),
   );
 
@@ -431,6 +440,110 @@ function buildServer({ api, activity, editorUrl }) {
       annotations: editing,
     },
     (args) => edit(`文字动画：${TEXT_ANIMATIONS[args.type] ?? "无"}`, () => setTextAnimation(api, args)),
+  );
+
+  const clipAnimList = (side) => Object.entries(CLIP_ANIMATIONS[side]).map(([k, l]) => `${k} = ${l}`).join(", ");
+
+  server.registerTool(
+    "set_clip_transform",
+    {
+      title: "Place, size, rotate, flip, crop a clip; keyframes",
+      description:
+        "Where a video, image or text clip sits and how: x / y = pixels from the canvas centre (right / down positive), scale (1 = fit the canvas), rotation in degrees, opacity 0–1, flipH / flipV (mirror), crop = [top, right, bottom, left] in % of the picture, fit = contain (whole picture) | cover (fill the canvas). Keyframes (CapCut's 关键帧): pass keyframe: true and `at` (timeline seconds) to key x / y / scale / rotation / opacity there; once a clip has keyframes, every change to those five is keyed at `at`, and the picture moves in straight lines between them. Read the current values with get_clip_motion.",
+      inputSchema: {
+        id: z.string(),
+        at: seconds.optional().describe("Timeline time for a keyframe"),
+        keyframe: z.boolean().default(false),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        scale: z.number().min(0.05).max(5).optional(),
+        rotation: z.number().optional(),
+        opacity: z.number().min(0).max(1).optional(),
+        flipH: z.boolean().optional(),
+        flipV: z.boolean().optional(),
+        crop: z.array(z.number().min(0).max(45)).length(4).optional(),
+        fit: z.enum(["contain", "cover"]).optional(),
+      },
+      annotations: editing,
+    },
+    (args) => edit(args.keyframe ? "添加关键帧" : "调整画面", () => setClipTransform(api, args)),
+  );
+
+  server.registerTool(
+    "get_clip_motion",
+    {
+      title: "Read a clip's placement and keyframes",
+      description: "Placement (x, y, scale, rotation, opacity, flips, crop, fit), keyframes (t = seconds from the clip's start), the values at timeline time `at`, clip animations and background.",
+      inputSchema: { id: z.string(), at: seconds.optional() },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (args) => json(await getClipMotion(api, args)),
+  );
+
+  server.registerTool(
+    "remove_keyframe",
+    {
+      title: "Remove keyframes",
+      description: "Take off the keyframe at timeline time `at` (within 0.1 s), or all keyframes of the clip with all: true.",
+      inputSchema: { id: z.string(), at: seconds.optional(), all: z.boolean().default(false) },
+      annotations: editing,
+    },
+    (args) => edit("删除关键帧", () => removeKeyframe(api, args)),
+  );
+
+  server.registerTool(
+    "set_clip_animation",
+    {
+      title: "Animate a clip in / out (CapCut's 动画)",
+      description: `How a video, image or text clip comes in (side in: ${clipAnimList("in")}), goes out (side out: ${clipAnimList("out")}), or moves the whole time (side combo: ${clipAnimList("combo")}). A combo replaces in/out and the other way round. none removes it. Without id: every main clip.`,
+      inputSchema: {
+        id: z.string().optional(),
+        side: z.enum(["in", "out", "combo"]),
+        type: z.string().describe("An animation name from the list, or none"),
+        duration: z.number().min(0.1).max(5).default(0.5),
+      },
+      annotations: editing,
+    },
+    (args) => edit("片段动画", () => setClipAnimation(api, args)),
+  );
+
+  server.registerTool(
+    "set_background",
+    {
+      title: "Fill the canvas behind the picture",
+      description:
+        "CapCut's 画布背景, for footage that doesn't fill the canvas (a landscape clip in a vertical video): blur = the clip's own picture, blurred, behind it (amount 5–120); color = one colour behind everything (#rrggbb); none removes the blur. Without id: every main clip.",
+      inputSchema: {
+        id: z.string().optional(),
+        type: z.enum(["blur", "color", "none"]),
+        amount: z.number().min(5).max(120).default(40),
+        color: z.string().default("#000000"),
+      },
+      annotations: editing,
+    },
+    (args) => edit("画布背景", () => setBackground(api, args)),
+  );
+
+  server.registerTool(
+    "reverse_clip",
+    {
+      title: "Play a clip backwards",
+      description: "Reverse a video clip (倒放), sound included; call again to play it forwards. Makes a reversed copy of the part it uses in assets/reversed (takes a moment for long clips).",
+      inputSchema: { id: z.string() },
+      annotations: editing,
+    },
+    (args) => edit("倒放", () => reverseClip(api, args)),
+  );
+
+  server.registerTool(
+    "freeze_frame",
+    {
+      title: "Freeze a frame",
+      description: "定格: hold the picture of a video clip at timeline time `at` for `duration` seconds. The clip is cut there and everything after it moves later by `duration` (music stays; captions move).",
+      inputSchema: { id: z.string(), at: seconds, duration: z.number().min(0.2).max(30).default(3) },
+      annotations: editing,
+    },
+    (args) => edit("定格", () => freezeFrame(api, args)),
   );
 
   server.registerTool(

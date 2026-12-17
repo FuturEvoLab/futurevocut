@@ -525,7 +525,7 @@ select.fec-input option { color: #111; }
 .fec-simple .dv-tab[data-tab-panel-id="variables"],
 .fec-simple .dv-tab[data-tab-panel-id="motionBlur"] { display: none !important; }
 
-@media (max-width: 1560px) {
+@media (max-width: 1720px) {
   .fec-tools { gap: 4px; }
   .fec-tool { padding: 0 9px; gap: 5px; }
 }
@@ -588,3 +588,82 @@ select.fec-input option { color: #111; }
 .fec-fx-rgbsplit .fec-glitch-copy { opacity: .32; }
 .fec-fx-grain .fec-grain-o { opacity: .3; }
 .fec-fx-oldfilm .fec-grain-o { opacity: .22; }
+
+/* 画面 panel */
+.fec-pop-pic { width: 520px; max-height: calc(100vh - 90px); overflow-y: auto; }
+.fec-pic-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fe-text-dim); }
+.fec-pic-id { font-family: var(--fe-mono); color: var(--fe-amber); }
+.fec-chip { padding: 1px 8px; border-radius: 99px; background: #ffb5471f; color: var(--fe-amber-hi); font-size: 11px; }
+.fec-grow { flex: 1; }
+.fec-pic-row { flex-wrap: wrap; }
+.fec-btn.is-on { color: var(--fe-amber-hi); box-shadow: inset 0 0 0 1px var(--fe-amber); }
+.fec-crop { display: grid; grid-template-columns: 40px repeat(2, 1fr); gap: 6px 12px; align-items: center; font-size: 12px; color: var(--fe-text-dim); }
+.fec-crop-title { grid-row: span 2; }
+.fec-crop-one { display: grid; grid-template-columns: 16px 1fr 34px; align-items: center; gap: 6px; }
+.fec-crop-one em { font-style: normal; font-family: var(--fe-mono); font-size: 11px; color: var(--fe-amber); text-align: right; }
+.fec-kf { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
+.fec-kf-bar { position: relative; height: 22px; border-radius: 6px; background: #0b0c0f; box-shadow: inset 0 1px 3px #000a, 0 0 0 1px #ffffff0d; }
+.fec-kf-dot { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; transform: rotate(45deg); background: var(--fe-text-dim); }
+.fec-kf-dot.is-here { background: var(--fe-amber); box-shadow: 0 0 8px var(--fe-amber-glow); }
+.fec-kf-head { position: absolute; top: 2px; bottom: 2px; width: 2px; margin-left: -1px; background: #ff5a5a; border-radius: 2px; }
+.fec-ca-grid { grid-template-columns: repeat(6, 1fr); }
+.fec-bg-grid { grid-template-columns: repeat(4, 1fr); }
+.fec-bg-tile { background: #000; }
+.fec-bg-none { position: absolute; inset: 0; background: #000; }
+.fec-bg-blur { position: absolute; inset: -10%; width: 120%; height: 120%; object-fit: cover; }
+.fec-bg-fg { position: absolute; left: 0; right: 0; top: 50%; width: 100%; height: 44%; transform: translateY(-50%); object-fit: cover; }
+.fec-swatch { width: 24px; height: 24px; border-radius: 50%; border: 0; cursor: pointer; box-shadow: 0 0 0 1px #ffffff30, 0 2px 6px #0008; }
+.fec-swatch:hover { transform: scale(1.12); }
+.fec-tool-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.fec-big {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 10px; border: 0; border-radius: 10px;
+  background: linear-gradient(180deg, #23252c, #1a1b20); box-shadow: 0 0 0 1px #ffffff10, 0 4px 10px #0007; color: var(--fe-text); cursor: pointer; text-align: center;
+}
+button.fec-big:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--fe-amber), 0 4px 14px #0009; }
+.fec-big:disabled { opacity: .45; cursor: default; }
+.fec-big b { font-size: 22px; color: var(--fe-amber); line-height: 1; }
+.fec-big span { font-size: 13px; font-weight: 600; }
+.fec-big small { font-size: 11px; color: var(--fe-text-dim); }
+.fec-big .fec-seg button { padding: 0 7px; height: 24px; }
+/* Clip animation tiles: the still does what the animation does. */
+.fec-ca-img { transform-origin: 50% 50%; }
+.fec-ca:is(:hover, .is-on) .fec-ca-img { animation: 1.4s ease-out infinite; }
+.fec-ca-in-fade:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fadein; }
+.fec-ca-in-zoomin:is(:hover, .is-on) .fec-ca-img, .fec-ca-in-bounce:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-zoomin; }
+.fec-ca-in-zoomout:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-zoomout; }
+.fec-ca-in-slideleft:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fromright; }
+.fec-ca-in-slideright:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fromleft; }
+.fec-ca-in-slideup:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-frombottom; }
+.fec-ca-in-slidedown:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fromtop; }
+.fec-ca-in-spin:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-spinin; }
+.fec-ca-in-blur:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-blurin; }
+.fec-ca-in-swing:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-swingin; transform-origin: 50% 0; }
+.fec-ca-out-fade:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fadein; animation-direction: reverse; }
+.fec-ca-out-zoomin:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-zoomout; animation-direction: reverse; }
+.fec-ca-out-zoomout:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-zoomin; animation-direction: reverse; }
+.fec-ca-out-slideleft:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fromleft; animation-direction: reverse; }
+.fec-ca-out-slideright:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fromright; animation-direction: reverse; }
+.fec-ca-out-slideup:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-fromtop; animation-direction: reverse; }
+.fec-ca-out-slidedown:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-frombottom; animation-direction: reverse; }
+.fec-ca-out-spin:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-spinin; animation-direction: reverse; }
+.fec-ca-out-blur:is(:hover, .is-on) .fec-ca-img { animation-name: fec-c-blurin; animation-direction: reverse; }
+.fec-ca-combo-breathe:is(:hover, .is-on) .fec-ca-img { animation: fec-c-breathe 1.2s ease-in-out infinite alternate; }
+.fec-ca-combo-swing:is(:hover, .is-on) .fec-ca-img { animation: fec-c-swing .9s ease-in-out infinite alternate; }
+.fec-ca-combo-wobble:is(:hover, .is-on) .fec-ca-img { animation: fec-c-wobble .18s ease-in-out infinite alternate; }
+.fec-ca-combo-spinloop:is(:hover, .is-on) .fec-ca-img { animation: fec-c-spin 3s linear infinite; }
+.fec-ca-combo-float:is(:hover, .is-on) .fec-ca-img { animation: fec-c-float 1.6s ease-in-out infinite alternate; }
+@keyframes fec-c-fadein { 0% { opacity: 0 } 50%, 100% { opacity: 1 } }
+@keyframes fec-c-zoomin { 0% { transform: scale(.3); opacity: 0 } 50%, 100% { transform: scale(1); opacity: 1 } }
+@keyframes fec-c-zoomout { 0% { transform: scale(1.7); opacity: 0 } 50%, 100% { transform: scale(1); opacity: 1 } }
+@keyframes fec-c-fromright { 0% { transform: translateX(100%) } 50%, 100% { transform: none } }
+@keyframes fec-c-fromleft { 0% { transform: translateX(-100%) } 50%, 100% { transform: none } }
+@keyframes fec-c-frombottom { 0% { transform: translateY(100%) } 50%, 100% { transform: none } }
+@keyframes fec-c-fromtop { 0% { transform: translateY(-100%) } 50%, 100% { transform: none } }
+@keyframes fec-c-spinin { 0% { transform: rotate(-200deg) scale(.2); opacity: 0 } 50%, 100% { transform: none; opacity: 1 } }
+@keyframes fec-c-blurin { 0% { filter: blur(8px); opacity: 0 } 50%, 100% { filter: none; opacity: 1 } }
+@keyframes fec-c-swingin { 0% { transform: rotate(-30deg); opacity: 0 } 25% { transform: rotate(12deg); opacity: 1 } 40% { transform: rotate(-5deg) } 50%, 100% { transform: none } }
+@keyframes fec-c-breathe { from { transform: scale(1) } to { transform: scale(1.08) } }
+@keyframes fec-c-swing { from { transform: rotate(-5deg) } to { transform: rotate(5deg) } }
+@keyframes fec-c-wobble { from { transform: rotate(-2deg) translateX(-2px) } to { transform: rotate(2deg) translateX(2px) } }
+@keyframes fec-c-spin { to { transform: rotate(360deg) } }
+@keyframes fec-c-float { from { transform: translateY(-6px) } to { transform: translateY(6px) } }

@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { Lang } from "./i18n";
-import { IconCanvas, IconCaptions, IconExport, IconImport, IconMusic, IconSparkle, IconText, IconTransition, IconTrim, LogoMark } from "./icons";
+import { IconCanvas, IconCaptions, IconExport, IconImport, IconMusic, IconPicture, IconSparkle, IconText, IconTransition, IconTrim, LogoMark } from "./icons";
+import { PicturePanel } from "./picture";
 
 // FuturEvoCut's deck: brand, project readout, the CapCut-style quick actions (import media,
 // add text, captions, canvas size, export), status, mode and language. The buttons call
@@ -83,7 +84,7 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [status, setStatus] = useState<{ text: string; tone: Tone }>({ text: "就绪", tone: "idle" });
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<"text" | "captions" | "pauses" | "music" | "transitions" | "effects" | null>(null);
+  const [open, setOpen] = useState<"text" | "captions" | "pauses" | "music" | "transitions" | "effects" | "picture" | null>(null);
   const [fxInfo, setFxInfo] = useState<EffectsInfo | null>(null);
   const [frames, setFrames] = useState<Frames>({ a: null, b: null });
   const loadFrames = () =>
@@ -167,6 +168,8 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
+      // The 画面 panel stays open while a clip is picked on the timeline.
+      if (open === "picture") return;
       if (!(e.target as Element).closest(".fec-pop-wrap")) setOpen(null);
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
@@ -703,6 +706,33 @@ export function Deck({ lang, onLang, simple, onMode }: DeckProps) {
                 <p className="fec-note">视频或图片首尾相接的地方就是剪切点。先导入两段以上素材，或用分割把一段切开。</p>
               )}
             </div>
+          )}
+        </div>
+
+        <div className="fec-pop-wrap">
+          <button
+            className={`fec-tool${open === "picture" ? " is-on" : ""}`}
+            disabled={disabled}
+            onClick={() => {
+              if (open === "picture") return setOpen(null);
+              setOpen("picture");
+              loadFrames();
+            }}
+          >
+            <IconPicture />
+            {zh ? "画面" : "Picture"}
+          </button>
+          {open === "picture" && info && (
+            <PicturePanel
+              api={fecApi}
+              run={run}
+              playhead={playhead}
+              selectedId={selectedId}
+              projectId={info.projectId}
+              canvas={{ width: info.width, height: info.height }}
+              frame={frames.a}
+              busy={busy}
+            />
           )}
         </div>
 
